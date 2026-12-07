@@ -169,7 +169,12 @@ def stored_review_notes(document) -> str:
     edited = document.human_review.get("alignment_needed", [])
     edited = [index for index in edited if isinstance(index, int) and not isinstance(index, bool)
               and 0 <= index < len(document.segments)] if isinstance(edited, list) else []
-    if edited:
-        notes.append("Edited lines " + ", ".join(str(index + 1) for index in edited)
+    plain = [i for i in edited if not document.segments[i].words]
+    sparse = [i for i in edited if document.segments[i].words]
+    if plain:
+        notes.append("Edited lines " + ", ".join(str(i + 1) for i in plain)
                      + " use line timing. Align edited text only if you need new word highlights.")
+    if sparse:
+        notes.append("Edited lines " + ", ".join(str(i + 1) for i in sparse)
+                     + " keep unchanged word highlights. Other words stay plain until aligned.")
     return "\n\n".join(notes)

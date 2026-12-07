@@ -127,6 +127,11 @@ def test_optional_text_edit_passage_request_preserves_neighbors_and_undo(dialog,
     d.set_document(doc);before=copy.deepcopy(d.document.to_dict()['segments'])
     d.open_phrase_correction(1);assert d.edit_tabs.currentIndex()==0 and d.player.position()==3000
     d.phrase.setPlainText('correct words');d.realign_passage_button.click()
+    assert not requests and d.document.segments[1].text == 'wrong words'
+    assert 'pending words' in d.status.text()
+    d.apply_button.click()
+    assert not requests and d.document.segments[1].words == [Word('words',5,6)]
+    d.edit_tabs.setCurrentIndex(1);d.realign_passage_button.click()
     assert requests[0]['replacement_scope']=='selected_passage' and requests[0]['reference_text']=='correct words'
     assert requests[0]['alignment_windows'][0]['start']==2 and requests[0]['alignment_windows'][0]['end']==8
     assert d.document.to_dict()['segments'][0]==before[0] and d.document.to_dict()['segments'][2]==before[2]

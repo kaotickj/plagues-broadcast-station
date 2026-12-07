@@ -314,7 +314,7 @@ class MainWindow(QMainWindow):
         notes_title=QLabel('Review notes · original automatic findings'); notes_layout.addWidget(notes_title)
         self.review_notes=QPlainTextEdit(); self.review_notes.setReadOnly(True); self.review_notes.setAccessibleName('Stored lyric review notes, timestamps and passage context'); self.review_notes.setMinimumHeight(75); self.review_notes.setPlainText(stored_review_notes(None)); notes_layout.addWidget(self.review_notes); self.lyrics_splitter.addWidget(notes)
         self.lyric_text=TimedLyricsEditor(); self.lyric_text.edited.connect(self._lyric_edited); self.lyric_views=QStackedWidget();self.lyric_views.addWidget(self.lyric_text);self.untimed_sheet_view=QPlainTextEdit();self.untimed_sheet_view.setReadOnly(True);self.untimed_sheet_view.setAccessibleName('Untimed library lyrics; edit with Lyrics sheet');self.lyric_views.addWidget(self.untimed_sheet_view);self.lyrics_splitter.addWidget(self.lyric_views); self.lyrics_splitter.setStretchFactor(1,1); self.lyrics_splitter.setSizes([100,300]); content.addWidget(self.lyrics_splitter,1)
-        row=QHBoxLayout(); self.add_line_button=self._button('Add line',self._add_lyric_line); row.addWidget(self.add_line_button); self.remove_line_button=self._button('Remove line',self.lyric_text.remove_lines); row.addWidget(self.remove_line_button); self.line_timing_button=self._button('Line timing',self._use_line_timing); self.line_timing_button.setToolTip('Remove word highlights from selected lines; keep their text and line times. Useful for uncertain word timing.'); row.addWidget(self.line_timing_button); self.realign_button=self._button('Align text',self._align_edited_lyrics); self.realign_button.setToolTip('Optional full-recording re-alignment of saved text for new word highlights. Edited lines already work with line timing. Requires local models; new results need review.'); row.addWidget(self.realign_button); content.addLayout(row)
+        row=QHBoxLayout(); self.add_line_button=self._button('Add line',self._add_lyric_line); row.addWidget(self.add_line_button); self.remove_line_button=self._button('Remove line',self.lyric_text.remove_lines); row.addWidget(self.remove_line_button); self.line_timing_button=self._button('Line timing',self._use_line_timing); self.line_timing_button.setToolTip('Remove word highlights from selected lines; keep their text and line times. Useful for uncertain word timing.'); row.addWidget(self.line_timing_button); self.realign_button=self._button('Align text',self._align_edited_lyrics); self.realign_button.setToolTip('Optional full-recording re-alignment of saved text for new word highlights. Text edits retain supported word highlights. Requires local models; new results need review.'); row.addWidget(self.realign_button); content.addLayout(row)
         self.lyric_options=self._button('More lyric options',self._toggle_lyric_options); content.addWidget(self.lyric_options)
         self.lyric_options_panel=QWidget(); options=QVBoxLayout(self.lyric_options_panel); options.setContentsMargins(0,0,0,0)
         self.reference=QPlainTextEdit(); self.reference.setPlaceholderText('Optional complete lyric sheet. To correct a prepared transcript, edit its lines above.'); self.reference.setAccessibleName('Optional complete lyric sheet for alignment'); self.reference.setMinimumHeight(80); self.reference.setMaximumHeight(180); options.addWidget(self.reference)
@@ -732,7 +732,7 @@ class MainWindow(QMainWindow):
         # In-flight searches started before typing cannot replace this buffer.
         self._lyric_requests[key]=self._lyric_requests.get(key,0)+1
         self.review_confirm.setChecked(False)
-        self.lyric_save_status.setText('Unsaved changes · Save lyrics to keep them. Changed lines keep line timing; old word highlights are cleared on save.')
+        self.lyric_save_status.setText('Unsaved changes · Save lyrics to keep them. Text-only edits keep unchanged word highlights.')
         self.lyric_status.setText(track.title+' · Unsaved changes · lyrics need review.')
         self._update_program_lyrics(track,document)
         self._refresh_lyric_label(track)
@@ -817,9 +817,24 @@ class MainWindow(QMainWindow):
             base=deepcopy(buffer['document'])
             cleared=[]
             for index,cue in enumerate(base.segments):
-                if (cue.start,cue.end,cue.text) in buffer.get('clear_words',set()):cue.words=[];cleared.append(index)
+                if (cue.start,cue.end,cue.text) in buffer.get('clear_words',set()):
+                    from .review_partial import retire_partial_mapping
+                    cue.metadata=retire_partial_mapping(cue.metadata, 'Line timing chosen explicitly.')
+                    archived=cue.metadata.pop('native_timing_issues',None)
+                    if archived and not cue.metadata.get('superseded_partial_mappings'):
+                        cue.metadata.setdefault('superseded_native_timing_issues', []).extend(archived)
+                    cue.words=[];cleared.append(index)
             if cleared:base.human_review['alignment_needed']=sorted(set(base.human_review.get('alignment_needed',[]))|set(cleared))
             document=base if approve else edit_document(base,rows)
+            acceptance=None
+            if approve and any(c.metadata.get('partial_timing',{}).get('version') == 'lyric-edit-partial-tokens-1' for c in document.segments):
+                from .review_acceptance import acceptance_message, acceptance_request, acceptance_requirements
+                limits=acceptance_requirements(document)
+                if limits['requires_confirmation'] or limits['blockers']:
+                    acceptance=acceptance_request(document)
+                    answer=QMessageBox.question(self,'Approve remaining untimed words?',acceptance_message(document),
+                        QMessageBox.StandardButton.Ok|QMessageBox.StandardButton.Cancel,QMessageBox.StandardButton.Cancel)
+                    if answer!=QMessageBox.StandardButton.Ok:return False
         except (ValueError,TypeError) as error:
             self.lyric_save_status.setText('Not saved · '+str(error)); self._close_after_lyric_save=False; return False
         expected=buffer['revision']; location=buffer['location']
@@ -837,7 +852,7 @@ class MainWindow(QMainWindow):
                 current=load_lyrics(target) if target.is_file() else None
                 revision=document_revision(current) if current else None
                 candidate=retarget_review(candidate,current)
-            return target,save_review_document(candidate,target,track.path,revision,approve=approve)
+            return target,save_review_document(candidate,target,track.path,revision,approve=approve,acceptance=acceptance)
         def done(result):
             target,saved=result; self._saving_lyrics.discard(key)
             if self._lyric_buffers.get(key) is buffer:self._lyric_buffers.pop(key,None)

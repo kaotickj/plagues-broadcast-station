@@ -106,43 +106,40 @@ def mark_unreviewed(document, reason):
     return document
 
 
+def replace_phrase_text(cue, text):
+    """Return a corrected cue without moving a single surviving timestamp."""
+    from .review_partial import edited_word_support
+    kept, marker = edited_word_support(cue, text)
+    metadata = retire_partial_mapping(cue.metadata, 'Text corrected; old native evidence retained.')
+    archived = metadata.pop('native_timing_issues', None)
+    if archived and not metadata.get('superseded_partial_mappings'):
+        metadata.setdefault('superseded_native_timing_issues', []).extend(archived)
+    metadata.pop('source_token_indices', None)
+    words = [copy.deepcopy(cue.words[wi]) for wi in kept]
+    if words and any(entry['word_index'] is None for entry in marker['tokens']):
+        metadata['partial_timing'] = marker
+        metadata['timing_kind'] = 'partial_edited_word_support'
+    if not words:
+        metadata.pop('highlight_allowed', None)
+        metadata.pop('highlight_intervals', None)
+    return Cue(text, cue.start, cue.end, words, metadata)
+
+
+def phrase_edit_evidence(old, text):
+    return {'at': now(), 'action': 'edit_phrase', 'before': {'text': old.text,
+            'start': old.start, 'end': old.end, 'words': [w.to_dict() for w in old.words]}, 'after_text': text}
+
+
 def edit_phrase(document, index, text):
-    """Correct one cue; count changes retain a group, never invented word boundaries."""
+    """A text correction cannot reassign or collapse existing word timings."""
     result = copy.deepcopy(document); cue = result.segments[index]; text = text.strip()
     if text == cue.text: return result
-    old = copy.deepcopy(cue)
     if not text:
         del result.segments[index]
     else:
-        tokens = text.split()
-        mapping = partial_tokens(cue)
-        metadata = copy.deepcopy(cue.metadata)
-        if (mapping is not None and len(tokens) == len(mapping)
-                and all(wi is not None or t == old_text for t, (old_text, wi) in zip(tokens, mapping))):
-            words = []
-            for wi, w in enumerate(cue.words):
-                label = ' '.join(t for t, (_, index) in zip(tokens, mapping) if index == wi)
-                words.append(replace(w, text=label, metadata={**w.metadata, 'original_text':w.text,
-                    'flags':list(dict.fromkeys(w.metadata.get('flags', [])+['text_corrected_review']))}))
-            for t, entry in zip(tokens, metadata['partial_timing']['tokens']):entry['text']=t
-        elif cue.words and len(tokens) == len(cue.words) and all(len(w.text.split()) == 1 for w in cue.words):
-            metadata = retire_partial_mapping(metadata, 'Text edit replaced the partial token layout; original evidence retained.')
-            words = [replace(w, text=t, metadata={**w.metadata, 'original_text': w.text,
-                     'flags': list(dict.fromkeys(w.metadata.get('flags', [])+['text_corrected_review']))}) for w, t in zip(cue.words, tokens)]
-        elif cue.words:
-            metadata = retire_partial_mapping(metadata, 'Text edit uses existing grouped support; no individual boundaries invented.')
-            intervals = [pair for w in cue.words if w.highlight_allowed for pair in
-                         (w.highlight_intervals if w.highlight_intervals is not None else ((w.start, w.end),))]
-            words = [Word(text, cue.start, cue.end,
-                {'highlight_intervals': intervals, 'highlight_allowed': bool(intervals), 'grouped_text': True, 'individual_word_boundaries': None,
-                 'native_constituents': [w.to_dict() for w in cue.words], 'flags': ['grouped_timing_review']})]
-        else:
-            metadata = retire_partial_mapping(metadata, 'Text edit retained existing line support.')
-            words = []
-        result.segments[index] = Cue(text, cue.start, cue.end, words, metadata)
-    result.metadata.setdefault('edits', []).append({'at': now(), 'action': 'edit_phrase',
-        'before': {'text': old.text, 'start': old.start, 'end': old.end, 'words': [w.to_dict() for w in old.words]}, 'after_text': text})
-    return mark_unreviewed(result, 'Text edited; listen before approving. Existing anchors retained.')
+        result.segments[index] = replace_phrase_text(cue, text)
+    result.metadata.setdefault('edits', []).append(phrase_edit_evidence(cue, text))
+    return mark_unreviewed(result, 'Text edited; unchanged, identifiable word timings retained. Listen before approving.')
 
 
 def set_phrase_bounds(document, index, start, end):

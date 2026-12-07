@@ -4,19 +4,24 @@ Pure data only; importing/loading lyrics does not recover old grouped artifacts.
 Recovery is an explicit copy operation for private review or fresh worker output.
 """
 from copy import deepcopy
+from functools import lru_cache
 import math
 import unicodedata
 
 VERSION = 'native-partial-tokens-1'
+EDIT_VERSION = 'lyric-edit-partial-tokens-1'
+EDIT_TOKEN_LIMIT = 256
 
 
 def retire_partial_mapping(metadata, reason):
     """Keep obsolete display maps as evidence, never active timing instructions."""
     result = deepcopy(metadata)
     if 'partial_timing' in result:
-        result.setdefault('superseded_partial_mappings', []).append({
-            'reason': reason, 'partial_timing': result.pop('partial_timing'),
-            'native_timing_issues': deepcopy(result.get('native_timing_issues', []))})
+        marker = result.pop('partial_timing')
+        if isinstance(marker, dict) and marker.get('version') != EDIT_VERSION:
+            result.setdefault('superseded_partial_mappings', []).append({
+                'reason': reason, 'partial_timing': marker,
+                'native_timing_issues': deepcopy(result.get('native_timing_issues', []))})
         result['timing_kind'] = 'edited_existing_support'
     return result
 
@@ -180,6 +185,97 @@ def _validate_issue(issue, text, index, region, row, words):
         raise ValueError('A valid native span cannot be hidden as an untimed token.')
 
 
+@lru_cache(maxsize=128)
+def _certain_matches(old, new):
+    """Pairs that occur in every optimal order-preserving exact token match."""
+    m, n = len(old), len(new)
+    if max(m, n) > EDIT_TOKEN_LIMIT:
+        return {}  # Never guess when a cue is too large to compare safely.
+    prefix = [[0] * (n + 1) for _ in range(m + 1)]
+    suffix = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m):
+        for j in range(n):
+            prefix[i + 1][j + 1] = (prefix[i][j] + 1 if old[i] == new[j]
+                                    else max(prefix[i][j + 1], prefix[i + 1][j]))
+    for i in range(m - 1, -1, -1):
+        for j in range(n - 1, -1, -1):
+            suffix[i][j] = (suffix[i + 1][j + 1] + 1 if old[i] == new[j]
+                            else max(suffix[i + 1][j], suffix[i][j + 1]))
+    best = prefix[m][n]
+    result = {}
+    for j, token in enumerate(new):
+        if any(prefix[i][j] + suffix[i][j + 1] == best for i in range(m + 1)):
+            continue
+        options = [i for i in range(m) if old[i] == token
+                   and prefix[i][j] + 1 + suffix[i + 1][j + 1] == best]
+        if len(options) == 1:
+            result[options[0]] = j
+    return result
+
+
+def edited_word_support(cue, text):
+    """Keep only unchanged, unambiguously identified timed occurrences."""
+    row = _row(cue)
+    old, new = row['text'].split(), text.split()
+    mapping = partial_tokens(row)
+    if mapping is None:
+        flattened = [(token, wi) for wi, w in enumerate(row['words']) for token in w['text'].split()]
+        mapping = flattened if [token for token, _ in flattened] == old else []
+    certain = _certain_matches(tuple(old), tuple(new))
+    positions = {}
+    for oi, (_, wi) in enumerate(mapping):
+        if wi is not None:
+            positions.setdefault(wi, []).append(oi)
+    kept, tokens = [], [{'text': label, 'word_index': None} for label in new]
+    for wi, group in positions.items():
+        word = row['words'][wi]
+        if word.get('highlight_allowed') is False or word.get('highlight_intervals') == []:
+            continue
+        target = [certain.get(i) for i in group]
+        if any(i is None for i in target) or target != list(range(target[0], target[0] + len(target))):
+            continue
+        for source_index, display_index in zip(group, target):
+            tokens[display_index].update(word_index=len(kept), prior_index=source_index)
+        kept.append(wi)
+    return kept, {'version': EDIT_VERSION, 'prior_text': row['text'], 'tokens': tokens}
+
+
+def _edited_tokens(row, marker, words):
+    prior, entries = marker.get('prior_text'), marker.get('tokens')
+    labels = row['text'].split()
+    if (not isinstance(prior, str) or not isinstance(entries, list)
+            or len(entries) != len(labels) or max(len(labels), len(prior.split())) > EDIT_TOKEN_LIMIT):
+        raise ValueError('Invalid lyric-edit timing provenance.')
+    old = prior.split()
+    certain = _certain_matches(tuple(old), tuple(labels))
+    used = {}
+    previous = -1
+    mapping = []
+    for position, (label, entry) in enumerate(zip(labels, entries)):
+        if not isinstance(entry, dict) or entry.get('text') != label or 'word_index' not in entry:
+            raise ValueError('Edited partial timing does not match the lyric text.')
+        wi = entry['word_index']
+        if wi is not None:
+            index = entry.get('prior_index')
+            if (type(wi) is not int or not 0 <= wi < len(words)
+                    or type(index) is not int or not previous < index < len(old) or certain.get(index) != position):
+                raise ValueError('Edited timing lost its prior token identity.')
+            previous = index
+            used.setdefault(wi, []).append(label)
+        elif 'prior_index' in entry:
+            raise ValueError('An untimed edit cannot claim positive support.')
+        mapping.append((label, wi))
+    if list(used) != list(range(len(words))) or any(used[i] != w['text'].split() for i, w in enumerate(words)):
+        raise ValueError('Edited timing did not preserve supported word identities.')
+    cursor = 0
+    for wi, group in used.items():
+        indices = [i for i, (_, mapped) in enumerate(mapping) if mapped == wi]
+        if indices != list(range(indices[0], indices[0] + len(group))) or indices[0] < cursor:
+            raise ValueError('Edited timing split a timed group.')
+        cursor = indices[-1] + 1
+    return mapping
+
+
 def partial_tokens(cue):
     """Return (display token, positive Word index or None), or None if ordinary.
 
@@ -193,12 +289,14 @@ def partial_tokens(cue):
         return None
     row = _row(cue)
     marker = row['partial_timing']
-    if not isinstance(marker, dict) or marker.get('version') != VERSION:
+    if not isinstance(marker, dict) or marker.get('version') not in (VERSION, EDIT_VERSION):
         raise ValueError('Unknown partial timing contract.')
     text = row.get('text')
     if not isinstance(text, str) or not text.split():
         raise ValueError('Partial cue has no text.')
     words = _positive_words(row)
+    if marker['version'] == EDIT_VERSION:
+        return _edited_tokens(row, marker, words)
     region = marker.get('region')
     tokens = marker.get('tokens')
     source = row.get('source_token_indices')
@@ -246,9 +344,15 @@ def partial_tokens(cue):
 
 def partial_issues(cue):
     """Only validated untimed-token evidence is eligible for explicit review."""
-    if partial_tokens(cue) is None:
+    mapping = partial_tokens(cue)
+    if mapping is None:
         return []
-    return deepcopy(_row(cue)['native_timing_issues'])
+    row = _row(cue)
+    if row['partial_timing']['version'] == EDIT_VERSION:
+        return [{'text': text, 'display_token_index': i, 'status': 'unresolved',
+                 'reasons': ['no_confirmed_timing_after_text_edit']}
+                for i, (text, wi) in enumerate(mapping) if wi is None]
+    return deepcopy(row['native_timing_issues'])
 
 
 def preserve_native_support(rows):

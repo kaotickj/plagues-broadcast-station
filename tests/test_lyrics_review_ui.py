@@ -87,14 +87,16 @@ def test_edit_save_preserves_other_line_word_times_and_requires_human_review(win
     assert window.lyric_save_status.text().startswith('Saving') and target.read_bytes()==original
     pending[-1].finish()
     saved=load_lyrics(target)
-    assert saved.segments[0].text=='A quiet evening calls to me' and saved.segments[0].words==[]
+    assert saved.segments[0].text=='A quiet evening calls to me'
+    assert [w.text for w in saved.segments[0].words] == ['A','quiet','evening','me']
+    assert saved.segments[0].words == [w for w in before.segments[0].words if w.text in {'A','quiet','evening','me'}]
     assert (saved.segments[0].start,saved.segments[0].end)==(1,4)
     assert saved.segments[1]==before.segments[1]
     assert saved.metadata['review_original_quality']==before.quality
     assert any(path.read_bytes()==original for path in (target.parent/'history').glob('*.json'))
     assert not is_approved(saved) and not window._has_lyrics(track)
     assert window.lyric_save_status.text().startswith('Saved · Draft') and not window._lyric_buffers
-    assert 'Edited lines 1 use line timing' in window.review_notes.toPlainText()
+    assert 'Edited lines 1 keep unchanged word highlights' in window.review_notes.toPlainText()
 
 
 def test_failed_atomic_save_keeps_edits_and_prior_file(window,tmp_path,pending,monkeypatch):
@@ -198,7 +200,7 @@ def test_stale_disk_revision_and_replaced_source_cannot_be_approved(window,tmp_p
     assert 'recording changed' in window.lyric_save_status.text().lower()
 
 
-def test_saved_draft_and_approval_restore_after_session_reload(window,tmp_path,pending):
+def test_saved_draft_and_approval_restore_after_session_reload(window,tmp_path,pending,monkeypatch):
     tracks,target=open_draft(window,tmp_path,pending);track=tracks[0]
     window.lyric_text.item(0,2).setText('A correction saved for restart')
     window._save_lyric_changes();pending[-1].finish();window.save_session()
@@ -206,6 +208,11 @@ def test_saved_draft_and_approval_restore_after_session_reload(window,tmp_path,p
     assert not window._has_lyrics(track)
     window._display_document(track,window._find_document(track))
     assert window.lyric_text.item(0,2).text()=='A correction saved for restart'
+    count=len(pending)
+    monkeypatch.setattr(QMessageBox,'question',lambda *a,**kw:QMessageBox.StandardButton.Cancel)
+    window.review_confirm.setChecked(True);window._save_lyric_changes(approve=True)
+    assert len(pending)==count and not is_approved(load_lyrics(target))
+    monkeypatch.setattr(QMessageBox,'question',lambda *a,**kw:QMessageBox.StandardButton.Ok)
     window.review_confirm.setChecked(True);window._save_lyric_changes(approve=True);pending[-1].finish();window.save_session()
     window.documents.clear();window.load_profile(window.data_dir/'session.json')
     assert window._has_lyrics(track) and is_approved(window._find_document(track),fingerprint(track.path))

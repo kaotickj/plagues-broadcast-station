@@ -69,7 +69,8 @@ def test_stage_separate_accept_version_provenance_timing_and_alignment(source):
     with pytest.raises(ValueError):approve_document(pending,pending.source_sha256)
     corrected=decide_suggestion(pending,first(pending),accept=True)
     assert corrected.segments[0].text=='Murkwater blues'
-    assert [(w.start,w.end,w.highlight_intervals) for w in corrected.segments[0].words]==[(w.start,w.end,w.highlight_intervals) for w in original.segments[0].words]
+    assert corrected.segments[0].words == original.segments[0].words[1:]
+    assert corrected.active_word(1.1) is None
     assert not is_approved(corrected) and document_revision(corrected)!=document_revision(original)
     evidence=corrected.metadata['vocabulary_review']
     assert evidence['original_segments']==before['segments']
@@ -90,14 +91,13 @@ def test_reject_preserves_all_words_timing_raw_and_can_align_unchanged(source):
     assert stage_suggestions(rejected,profile(d)).to_dict()==rejected.to_dict()
 
 
-def test_count_change_group_keeps_instrumental_gap_and_original_native_spans(source):
+def test_count_change_does_not_borrow_original_spans_for_a_different_word(source):
     d=sample(source,'Merge water');staged=stage_suggestions(d,profile(d,'Merge water'))
     corrected=decide_suggestion(staged,first(staged),accept=True)
-    group=corrected.segments[0].words[0]
-    assert group.text=='Murkwater' and group.metadata['individual_word_boundaries'] is None
-    assert group.highlight_intervals==tuple((w.start,w.end) for w in d.segments[0].words)
-    assert corrected.active_word(1.4) is None
-    assert group.metadata['native_constituents']==[w.to_dict() for w in d.segments[0].words]
+    assert corrected.segments[0].text == 'Murkwater'
+    assert corrected.segments[0].words == []
+    assert corrected.active_word(1.1) is None
+    assert corrected.metadata['edits'][-1]['before']['words'] == [w.to_dict() for w in d.segments[0].words]
 
 
 def test_second_occurrence_rebased_and_stale_edits_never_overwritten(source):

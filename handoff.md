@@ -1,5 +1,10 @@
 # Application continuity handoff
 
+## Preserve word highlights during text-only lyric editing
+
+- Based on the original application’s main revision `2b7240454f72066ece6a69a82a5974cd997cf69e`. Lyrics review and timing review remain separate; unchanged words keep supported timings, changed or ambiguous words stay visible without invented highlighting, and approval explicitly acknowledges remaining untimed words when required.
+- Isolated offscreen Linux suite: 1,426 tests and 85 subtests passed. Verified revisions, explicit line timing, undo/redo and save/reopen. No new GPU run, package, deployment, new research result or academic synchronization submission. AI assistance: ChatGPT.
+
 ## Reporting onboarding checkpoint (2026-11-27)
 
 Added mandatory incremental reporting instructions in AGENTS.md at commit 7106a83564598cf6b9fdc1c5603432d254b849e7. This is documentation-only maintenance. No application code, runtime, research results or deployment changed. Prior application state is not certified by this checkpoint. Consult existing project records before substantive work; maintain this handoff after each meaningful increment. Keep restricted research evidence in authorized private records. Academic policy integration remains separately coordinated; no publication or deployment authorization is implied.
