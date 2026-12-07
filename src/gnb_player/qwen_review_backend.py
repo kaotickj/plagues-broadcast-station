@@ -11,18 +11,17 @@ import importlib.metadata
 import json
 import math
 import os
-import resource
 import socket
 import time
 
 try:
-    from .review_capture import atomic_json, plain, save_sequences
+    from .review_capture import atomic_json, plain, save_sequences, peak_rss_kib
     from .review_repetition import held_indices
     from .qwen_review_contract import (VERSION, asr_windows, supplied_windows, token_mapping,
         recognition_flags, timestamp_capture, aligned_window, review_segments, json_evidence, finite,
         validate_review_alignment)
 except ImportError:
-    from review_capture import atomic_json, plain, save_sequences
+    from review_capture import atomic_json, plain, save_sequences, peak_rss_kib
     from review_repetition import held_indices
     from qwen_review_contract import (VERSION, asr_windows, supplied_windows, token_mapping,
         recognition_flags, timestamp_capture, aligned_window, review_segments, json_evidence, finite,
@@ -276,7 +275,7 @@ def main():
     started = time.monotonic()
     result = recognize(request, path.parent) if args.stage == 'qwen-asr' else align(request, path.parent)
     result.update(completed=True, elapsed_seconds=time.monotonic() - started,
-                  peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+                  peak_rss_kib=peak_rss_kib())
     atomic_json(path.parent / (args.stage + '.json'), result, exclusive=True)
 
 

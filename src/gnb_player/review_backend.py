@@ -1,7 +1,7 @@
 """Pinned local Heart/CTC adapters, executed only in installed model runtimes."""
 from pathlib import Path
-import argparse, json, os, time, resource, sys
-from review_capture import atomic_json, save_sequences, compact_segments
+import argparse, json, os, time, sys
+from review_capture import atomic_json, save_sequences, compact_segments, peak_rss_kib
 from review_repetition import held_indices
 from alignment_contract import alignment_regions, validate_native_words
 from recognition_policy import audio_only_policy
@@ -104,5 +104,5 @@ if __name__=='__main__':
     def offline(*args,**kwargs):raise RuntimeError('Review models are offline; downloads are disabled.')
     socket.create_connection=offline;socket.socket.connect=offline
     started=time.monotonic();result=heart(request,out) if a.stage=='heart' else align(request,out)
-    result.update(completed=True,elapsed_seconds=time.monotonic()-started,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    result.update(completed=True,elapsed_seconds=time.monotonic()-started,peak_rss_kib=peak_rss_kib())
     atomic_json(out/(a.stage+'.json'),result,exclusive=True)

@@ -9,6 +9,9 @@ import sys
 
 import pytest
 
+if sys.platform != "linux":
+    pytest.skip("Linux installer lifecycle and no-follow protection", allow_module_level=True)
+
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import controlled_activation as controlled

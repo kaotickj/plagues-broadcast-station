@@ -10,6 +10,9 @@ from unittest.mock import Mock
 
 import pytest
 
+if sys.platform != "linux":
+    pytest.skip("Linux installer lifecycle and no-follow protection", allow_module_level=True)
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import rc10_hotfix as hotfix
