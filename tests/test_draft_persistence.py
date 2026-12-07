@@ -7,16 +7,16 @@ from PySide6.QtWidgets import QMessageBox
 from test_qwen_review_flow import source
 from test_draft_preview_preference import station, settle
 from gnb_player.library import Track
-from gnb_player.lyrics import LyricsDocument, fingerprint, load_lyrics
+from gnb_player.lyrics import Cue, Word, LyricsDocument, fingerprint, load_lyrics
 from gnb_player.review_core import ReviewStore, edit_phrase
 from gnb_player.review_partial import partial_tokens, recover_stale_text_edit_mapping
 from gnb_player.lyric_review import is_approved
 
-EVIDENCE=Path(__file__).resolve().parents[2]/'evidence'
+from private_replay import read_owner_draft
 
 
 def raw_case(source):
-    raw=json.loads((EVIDENCE/'owner-latest-saved-draft.json').read_text())
+    raw=read_owner_draft('owner-latest-saved-draft.json')
     raw['source_sha256']=fingerprint(source)
     return raw
 
@@ -77,9 +77,12 @@ def test_unreadable_saved_draft_cannot_be_overwritten_by_empty_fallback(source,t
 
 
 def test_save_preflight_rejects_unreadable_partial_before_replacing_prior_file(source,tmp_path):
-    store=ReviewStore(tmp_path/'data',source);good=LyricsDocument.from_dict(recover_stale_text_edit_mapping(raw_case(source)))
+    store=ReviewStore(tmp_path/'data',source)
+    synthetic=LyricsDocument([Cue('Clear old words',1,2,[Word('Clear',1,1.2),Word('old',1.3,1.5),Word('words',1.6,2)])],
+        5,source_sha256=store.digest)
+    good=edit_phrase(synthetic,0,'Clear new words')
     store.save_draft(good);before=store.draft_path.read_bytes()
-    corrupt=copy.deepcopy(good);corrupt.segments[2].metadata['partial_timing']['tokens'][0]['text']='BROKEN'
+    corrupt=copy.deepcopy(good);corrupt.segments[0].metadata['partial_timing']['tokens'][0]['text']='BROKEN'
     with pytest.raises(ValueError):store.save_draft(corrupt)
     assert store.draft_path.read_bytes()==before
 

@@ -9,16 +9,22 @@ from gnb_player.lyric_review import is_approved
 from gnb_player.review_acceptance import accept_current_request, validate_acceptance
 
 
-def setup(d, monkeypatch, answer=QMessageBox.StandardButton.Ok):
-    d.set_document(saved_case(d))
-    d.recover_words_button.click()
+def setup(d, monkeypatch, answer=QMessageBox.StandardButton.Ok, *, private=False):
+    if private:
+        d.set_document(saved_case(d))
+        d.recover_words_button.click()
+    else:
+        d.set_document(LyricsDocument([Cue('Simple words',1,3,[Word('Simple',1,2),Word('words',2,3)])],
+            300,source_sha256=d.store.digest,metadata={'held_passages':[],'recognition_regions':[]}))
+
     calls=[]
     monkeypatch.setattr(QMessageBox, 'question', lambda *a:(calls.append(a),answer)[1])
     return calls
 
 
-def test_one_ok_saves_applies_exact_recovered_case_and_history(dialog, monkeypatch):
-    d=dialog;calls=setup(d,monkeypatch)
+@pytest.mark.parametrize('private',[False,True],ids=['synthetic','owner-replay'])
+def test_one_ok_saves_applies_exact_recovered_case_and_history(dialog, monkeypatch, private):
+    d=dialog;calls=setup(d,monkeypatch,private=private)
     d.save_draft();old_draft=d.store.draft_path.read_bytes()
     before=copy.deepcopy(d.document.to_dict());emitted=[]
     d.approved.connect(lambda *a:emitted.append(a))
@@ -31,7 +37,7 @@ def test_one_ok_saves_applies_exact_recovered_case_and_history(dialog, monkeypat
         assert is_approved(restored,d.store.digest)
         assert restored.to_dict()['segments']==before['segments']
         assert restored.metadata['held_passages']==before['held_passages']
-        assert restored.metadata['timing_recovery_history']==before['timing_recovery_history']
+        assert restored.metadata.get('timing_recovery_history')==before.get('timing_recovery_history')
     assert any(p.read_bytes()==old_draft for p in (d.store.root/'history').glob('*draft.json'))
     old_output=d.store.output_target.read_bytes()
     d.approve_button.click()

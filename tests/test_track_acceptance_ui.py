@@ -1,7 +1,7 @@
 """Actual saved-case review interactions; fake media, no recognition or live data."""
 import copy
 import json
-from pathlib import Path
+from private_replay import read_owner_draft
 
 from PySide6.QtWidgets import QMessageBox
 from test_qwen_review_flow import source, dialog
@@ -10,7 +10,7 @@ from gnb_player.lyric_review import is_approved
 
 
 def saved_case(d):
-    raw=json.loads((Path(__file__).parents[2]/'evidence/owner-saved-draft-readonly.json').read_text())
+    raw=read_owner_draft('owner-saved-draft-readonly.json')
     # Disposable recording identity; native transcript/timings/evidence unchanged.
     raw['source_sha256']=d.store.digest
     return LyricsDocument.from_dict(raw)

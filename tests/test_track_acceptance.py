@@ -9,7 +9,7 @@ from gnb_player.lyrics import Cue, Word, LyricsDocument
 from gnb_player.review_acceptance import (
     acceptance_requirements, acceptance_request, validate_acceptance, acceptance_message)
 
-SNAPSHOT = Path(__file__).resolve().parents[2] / 'evidence' / 'owner-saved-draft-readonly.json'
+from private_replay import read_owner_draft
 
 
 def ordinary():
@@ -50,7 +50,7 @@ def blockers(doc):
 
 
 def test_actual_owner_snapshot_acknowledges_only_three_omissions_without_mutation():
-    original = json.loads(SNAPSHOT.read_text()); doc = LyricsDocument.from_dict(original)
+    original = read_owner_draft('owner-saved-draft-readonly.json'); doc = LyricsDocument.from_dict(original)
     before = deepcopy(doc.to_dict()); requirements = acceptance_requirements(doc)
     assert len(doc.segments) == 62 and not requirements['blockers']
     assert [r['text'] for r in requirements['missing_native_holds']] == ['knows', 'where', 'Here.']
@@ -217,7 +217,7 @@ def test_partial_marker_cannot_reclassify_invalid_words_as_valid():
 
 def test_actual_saved_groups_can_be_acknowledged_after_explicit_native_recovery():
     from gnb_player.review_partial import preserve_native_support
-    raw = json.loads(SNAPSHOT.read_text())
+    raw = read_owner_draft('owner-saved-draft-readonly.json')
     raw['segments'] = preserve_native_support(raw['segments'])
     doc = LyricsDocument.from_dict(raw); requirements = acceptance_requirements(doc)
     assert not requirements['blockers']
