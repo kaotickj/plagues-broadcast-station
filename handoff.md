@@ -1,5 +1,11 @@
 # Application continuity handoff
 
+## Windows native private recognition storage
+
+Added fixed-local-NTFS, handle-relative recognition draft and failed-recognition evidence I/O while retaining the existing Linux path. Reparse and hard-link targets fail closed. The separate data files use pinned ancestors, bounded opened-handle identity checks, protected ACLs for new entries, exclusive draft locking and flushed atomic same-directory commits. See [the security and validation boundary](docs/WINDOWS_RECOGNITION_STORAGE.md). No private failure evidence, timing claims or model files are in this commit.
+
+Clean model-free Linux validation without owner evidence: 1,426 passed, 21 skipped, 2 private owner replays explicitly excluded, and 85 subtests passed. Three of the skips are new native-Windows tests that must run before a Windows release. Native Win32 behavior, including actual kernel locks, junction enforcement and atomic rename, has not been validated locally. No installation, deployment, GPU execution or academic result. AI assistance: ChatGPT.
+
 ## Make hosted model-free review checks portable
 
 - Hosted Linux exposed one mock that depended on an installed Whisper tokenizer. The independent-review test now supplies its own minimal tokenizer and checks offline-only runtime arguments. No model is loaded or fetched.

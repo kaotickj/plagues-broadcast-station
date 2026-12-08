@@ -105,6 +105,10 @@ def _read_bounded(fd: int) -> bytes:
 
 def _read_artifact(directory: Path, path: Path) -> bytes:
     """Use no-follow directory-relative reads where the platform supports them."""
+    if os.name == 'nt':
+        from .windows_draft_storage import opened_directory
+        with opened_directory(directory) as pinned:
+            return pinned.read(path.name, MAX_RECOVERY_BYTES)
     nofollow = getattr(os, 'O_NOFOLLOW', 0)
     if os.open in os.supports_dir_fd and nofollow and hasattr(os, 'O_DIRECTORY'):
         directory_fd = os.open(directory.anchor, os.O_RDONLY | os.O_DIRECTORY)
@@ -120,27 +124,7 @@ def _read_artifact(directory: Path, path: Path) -> bytes:
                 os.close(fd)
         finally:
             os.close(directory_fd)
-    # Windows lacks openat/O_NOFOLLOW. Reject linked components before opening,
-    # then verify that the opened regular file still matches the checked path.
-    def check_links():
-        for component in (path, *path.parents):
-            if component.is_symlink() or getattr(component, 'is_junction', lambda: False)():
-                raise RecoveryError('Linked recovery paths are not supported.')
-
-    check_links()
-    checked = path.stat()
-    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NONBLOCK', 0))
-    try:
-        if not os.path.samestat(checked, os.fstat(fd)):
-            raise RecoveryError('The recovery artifact changed while opening.')
-        data = _read_bounded(fd)
-        check_links()
-        if not os.path.samestat(path.stat(), os.fstat(fd)):
-            raise RecoveryError('The recovery artifact changed while reading.')
-        return data
-    finally:
-        os.close(fd)
-
+    raise RecoveryError('Secure directory-relative recovery reads are unavailable on this platform.')
 
 def _reject_constant(value):
     raise RecoveryError('The recovery artifact contains a nonfinite number.')

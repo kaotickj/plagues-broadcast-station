@@ -26,7 +26,7 @@ plagues-broadcast-station = "gnb_player.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gnb_player = ["review_worker.py", "review_backend.py", "review_capture.py", "review_repetition.py", "review_partial.py", "alignment_contract.py", "supplied_text_contract.py", "recognition_policy.py", "review_qwen_worker.py", "qwen_review_backend.py", "qwen_review_contract.py", "review_device.py", "extraction_backend/*.py", "extract_worker.py", "extraction.py", "recognition_drafts.py", "model_install.py", "model_install_worker.py", "model_discovery.py", "assets/*.png", "assets/*.ico"]
+gnb_player = ["review_worker.py", "review_backend.py", "review_capture.py", "review_repetition.py", "review_partial.py", "alignment_contract.py", "supplied_text_contract.py", "recognition_policy.py", "review_qwen_worker.py", "qwen_review_backend.py", "qwen_review_contract.py", "review_device.py", "extraction_backend/*.py", "extract_worker.py", "extraction.py", "recognition_drafts.py", "windows_draft_storage.py", "model_install.py", "model_install_worker.py", "model_discovery.py", "assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

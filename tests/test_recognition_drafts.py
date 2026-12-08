@@ -99,11 +99,19 @@ def test_initial_creation_preserves_even_an_unreadable_schema(files):
 
 def test_create_only_commit_does_not_overwrite_a_noncooperating_race(files, monkeypatch):
     path = drafts.draft_path(files[0], SHA)
-    real_link = os.link
-    def race(*args, **kwargs):
-        path.write_bytes(b'New external human file')
-        return real_link(*args, **kwargs)
-    monkeypatch.setattr(drafts.os, 'link', race)
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        rename = Directory._rename
+        def race(self, handle, name, replace):
+            path.write_bytes(b'New external human file')
+            return rename(self, handle, name, replace)
+        monkeypatch.setattr(Directory, '_rename', race)
+    else:
+        real_link = os.link
+        def race(*args, **kwargs):
+            path.write_bytes(b'New external human file')
+            return real_link(*args, **kwargs)
+        monkeypatch.setattr(drafts.os, 'link', race)
     assert drafts.create_initial_draft(files[0], SHA, 'Machine text', files[1]) is None
     assert path.read_bytes() == b'New external human file'
     assert not list(path.parent.glob('.draft-*.tmp'))
@@ -144,7 +152,11 @@ def test_failed_atomic_replace_keeps_original_bytes_and_buffer(files, monkeypatc
     buffer = 'Retain this correction\n✓'
     def unavailable(*args, **kwargs):
         raise OSError('Disposable simulated full disk')
-    monkeypatch.setattr(drafts.os, 'replace', unavailable)
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        monkeypatch.setattr(Directory, '_rename', unavailable)
+    else:
+        monkeypatch.setattr(drafts.os, 'replace', unavailable)
     with pytest.raises(drafts.RecognitionDraftError, match='could not be saved'):
         drafts.save_user_draft(opened.path, buffer, expected_revision=opened.revision,
                                expected_source_sha256=SHA)
@@ -296,9 +308,12 @@ def test_invalid_recording_identifiers_cannot_create_files(files, fingerprint):
     assert not (files[0] / 'recognition-drafts').exists()
 
 
-def test_nonregular_fifo_target_is_rejected_without_reading(files):
+def test_nonregular_target_is_rejected_without_reading(files):
     path = drafts.draft_path(files[0], SHA);path.parent.mkdir()
-    os.mkfifo(path)
+    if hasattr(os, 'mkfifo'):
+        os.mkfifo(path)
+    else:
+        path.mkdir()
     with pytest.raises(drafts.RecognitionDraftError):
         drafts.load_draft(path, expected_source_sha256=SHA)
     with pytest.raises(drafts.RecognitionDraftError):
@@ -306,15 +321,25 @@ def test_nonregular_fifo_target_is_rejected_without_reading(files):
 
 
 def test_platform_without_secure_directory_capabilities_fails_closed(files, monkeypatch):
-    monkeypatch.setattr(drafts.os, 'supports_dir_fd', set())
-    with pytest.raises(drafts.RecognitionDraftError, match='unavailable on this platform'):
+    if os.name == 'nt':
+        from gnb_player import windows_draft_storage as windows
+        def unavailable():
+            raise OSError('native handle inspection unavailable')
+        monkeypatch.setattr(windows, '_api', unavailable)
+    else:
+        monkeypatch.setattr(drafts.os, 'supports_dir_fd', set())
+    with pytest.raises(drafts.RecognitionDraftError, match='unavailable'):
         drafts.create_initial_draft(files[0], SHA, 'New words', files[1])
     assert not drafts.draft_path(files[0], SHA).exists()
 
 
 def test_late_external_edit_is_detected_before_atomic_replace(files, monkeypatch):
     opened = initial(files)
-    original_read = drafts._read
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        read = Directory.read
+    else:
+        read = drafts._read
     count = 0
     external = opened.payload
     external['text'] = 'External newer saved text'
@@ -324,8 +349,11 @@ def test_late_external_edit_is_detected_before_atomic_replace(files, monkeypatch
         count += 1
         if count == 2:
             opened.path.write_bytes(raw_external)
-        return original_read(*args, **kwargs)
-    monkeypatch.setattr(drafts, '_read', changed_before_commit)
+        return read(*args, **kwargs)
+    if os.name == 'nt':
+        monkeypatch.setattr(Directory, 'read', changed_before_commit)
+    else:
+        monkeypatch.setattr(drafts, '_read', changed_before_commit)
     with pytest.raises(drafts.RecognitionDraftError, match='changed while saving'):
         drafts.save_user_draft(opened.path, 'Stale editor text', expected_revision=opened.revision,
                                expected_source_sha256=SHA)
