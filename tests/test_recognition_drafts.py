@@ -36,6 +36,46 @@ def initial(files, text='Machine\n原始 words'):
     return result
 
 
+def _assert_protected_windows_dacl(path):
+    """Assert the Windows permissions, not its POSIX-style compatibility bits."""
+    import csv
+    import ctypes
+    import re
+    import subprocess
+    from ctypes import wintypes as w
+    api = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    get = api.GetNamedSecurityInfoW
+    get.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    get.restype = w.DWORD
+    convert = api.ConvertSecurityDescriptorToStringSecurityDescriptorW
+    convert.argtypes = [ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.POINTER(w.LPWSTR), ctypes.c_void_p]
+    convert.restype = w.BOOL
+    free = kernel.LocalFree
+    free.argtypes = [ctypes.c_void_p]
+    free.restype = ctypes.c_void_p
+    descriptor = ctypes.c_void_p()
+    sddl = w.LPWSTR()
+    try:
+        assert get(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)) == 0
+        assert convert(descriptor, 1, 4, ctypes.byref(sddl), None)
+        # Exactly two non-inherited allow ACEs: SYSTEM and one actual user SID.
+        assert re.fullmatch(r'D:P(?:AI)?(?:[(]A;;(?:FA|0x1f01ff);;;(?:S-1-[0-9-]+|SY)[)]){2}',
+                            sddl.value, re.IGNORECASE)
+        identity = subprocess.check_output(
+            ['whoami.exe', '/user', '/fo', 'csv', '/nh'],
+            encoding='utf-8', errors='replace', timeout=5,
+        )
+        user_sid = next(csv.reader(identity.splitlines()))[-1]
+        assert sddl.value.count(';;;SY)') == 1 and f';;;{user_sid})' in sddl.value
+    finally:
+        if sddl:
+            free(ctypes.cast(sddl, ctypes.c_void_p))
+        if descriptor:
+            free(descriptor)
+
+
 def test_failed_text_is_untimed_and_canonical_file_is_untouched(files):
     cache, failure, canonical, evidence = files
     before = canonical.read_bytes()
@@ -51,7 +91,10 @@ def test_failed_text_is_untimed_and_canonical_file_is_untouched(files):
         'file_name':failure.name,'sha256':hashlib.sha256(raw_failure).hexdigest()}
     assert canonical.read_bytes() == before
     assert failure.read_bytes() == raw_failure
-    assert result.path.stat().st_mode & 0o777 == 0o600
+    if os.name == 'nt':
+        _assert_protected_windows_dacl(result.path)
+    else:
+        assert result.path.stat().st_mode & 0o777 == 0o600
     detached = result.payload
     detached['text'] = 'External mutation'
     assert result.payload['text'] == text
@@ -256,7 +299,7 @@ def test_malformed_drafts_are_preserved(files, corrupt):
 def test_duplicate_fields_and_large_documents_are_refused(files):
     opened = initial(files)
     raw = opened.raw_payload.decode().replace('"text":', '"text":"duplicate", "text":')
-    opened.path.write_text(raw)
+    opened.path.write_text(raw,encoding="utf-8")
     with pytest.raises(drafts.RecognitionDraftError):
         drafts.load_draft(opened.path, expected_source_sha256=SHA)
     opened.path.write_bytes(b' ' * (drafts.MAX_DOCUMENT_BYTES + 1))

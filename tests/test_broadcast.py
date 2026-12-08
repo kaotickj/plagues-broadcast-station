@@ -31,6 +31,7 @@ def test_arguments_are_separate_and_no_capture_device_or_shell_is_used(tmp_path)
     args=build_command(config,12345,12346)
     assert args[-1]==str(target.resolve())
     assert '-n' in args and 'libx264' in args and 'aac' in args
+    assert '-thread_queue_size' not in args  # mandatory input arguments must work on newer builds
     # Output -r works on both FFmpeg 4.4 and 9 without version-specific flags.
     assert '-fps_mode' not in args and '-vsync' not in args
     assert args[args.index('-r:v')+1]==str(config.fps)

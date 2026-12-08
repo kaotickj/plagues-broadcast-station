@@ -10,7 +10,7 @@ class StudioTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name);self.source=self.root/'source';self.target=self.root/'target';self.source.mkdir();self.target.mkdir()
         self.files={
-            'settings.json':{'extraction':ExtractionConfig(gpu_python_path='/missing/python',vulkan_binary='/missing/whisper',gpu_lock='').to_dict(),'plugin_extra':{'theme':'amber','nested':[1,True]},'studio_ui':{'volume':43,'shuffle':False,'repeat':True,'offset':1.2,'output_mode':0,'broadcast_preview':True,'recording_destination':'/missing/recording.mp4'}},
+            'settings.json':{'extraction':ExtractionConfig(gpu_python_path=str((self.root/'missing/python').resolve()),vulkan_binary='/missing/whisper',gpu_lock='').to_dict(),'plugin_extra':{'theme':'amber','nested':[1,True]},'studio_ui':{'volume':43,'shuffle':False,'repeat':True,'offset':1.2,'output_mode':0,'broadcast_preview':True,'recording_destination':'/missing/recording.mp4'}},
             'session.json':{'version':1,'name':'Station','tracks':[{'path':'song.wav','title':'Title','artist':'Artist','album':'Album','duration':10,'custom_tag':'keep'}],'backgrounds':['art.png'],'lyrics':{'song.wav':'song.lyrics.json'},'settings':{'brand':'TEST','tagline':'Hello','interval_seconds':12,'motion':True,'waveform':False,'lyrics':True,'lyrics_ready_only':False,'waveform_color':'#abcdef','custom_visual':'keep'},'playlist_extra':'keep'},
             'broadcast-settings.json':{'schema':1,'destination':'rtmp://example.test/live','picture_index':1,'bitrate_kbps':28500,'remember':True,'broadcast_extra':'keep'},
             'lyrics-review-runtime.json':{'backend':'heart_ctc','align_python':'/missing/review/python','timeout_seconds':480,'custom_review':True}}
@@ -22,7 +22,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(result,prepared);self.assertEqual(s.read_json(self.target/'settings.json')['plugin_extra'],self.files['settings.json']['plugin_extra'])
         self.assertEqual(result['session.json']['tracks'][0]['custom_tag'],'keep');self.assertEqual(result['session.json']['tracks'][0]['path'],str((self.target/'song.wav').resolve()))
         self.assertEqual(result['broadcast-settings.json']['broadcast_extra'],'keep');self.assertFalse(result['broadcast-settings.json']['remember'])
-        self.assertTrue(result['lyrics-review-runtime.json']['custom_review']);self.assertIn('/missing/python',missing)
+        self.assertTrue(result['lyrics-review-runtime.json']['custom_review']);self.assertIn(self.files['settings.json']['extraction']['gpu_python_path'],missing)
         second=s.make_backup(self.target)
         self.assertEqual(second['files'],result)
     def test_source_settings_unchanged_by_export(self):
