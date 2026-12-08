@@ -112,13 +112,13 @@ def test_same_recording_refresh_keeps_origin_mapping_but_never_live_approval(tmp
     imported=load_imported_lyrics(p);save_lyrics(imported,p);before=p.read_bytes();expected=lyric_target_revision(p)
     fresh={'source_sha256':'a'*64,'segments':[],'human_review':{'status':'approved'},'reviewed':True,'publication':{'method':'human'}}
     worker.atomic_result(p,fresh,expected)
-    out=json.loads(p.read_text())
+    out=json.loads(p.read_text(encoding='utf-8'))
     assert out['song_id']==raw['song_id'] and out['provenance']==raw['provenance']
     assert out['import_provenance']==imported.metadata['import_provenance']
     assert out['reviewed'] is False and 'publication' not in out and 'human_review' not in out
     assert before in [h.read_bytes() for h in (tmp_path/'history').glob('*.json')]
     worker.atomic_result(p,{'source_sha256':'b'*64,'segments':[]},lyric_target_revision(p))
-    assert 'provenance' not in json.loads(p.read_text())
+    assert 'provenance' not in json.loads(p.read_text(encoding='utf-8'))
 
 
 def test_worker_inference_cannot_replace_newer_human_approved_revision(tmp_path):

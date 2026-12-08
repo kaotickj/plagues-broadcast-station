@@ -107,7 +107,7 @@ def test_absent_or_machine_only_target_remains_eligible_for_explicit_extraction(
 def test_failed_retry_retains_existing_edited_untimed_draft_and_canonical_lyrics(tmp_path):
     from gnb_player.recognition_drafts import load_draft,save_user_draft
     cache=tmp_path/'cache';source_sha='a'*64
-    canonical=tmp_path/'lyrics.json';canonical.write_text('Saved human lyrics — 雨\nkept')
+    canonical=tmp_path/'lyrics.json';canonical.write_text('Saved human lyrics — 雨\nkept',encoding='utf-8')
     original=canonical.read_bytes()
     evidence={'pre_alignment':[{'text':'First automatic phrase\nsecond line','words':[]} ]}
     retained=worker.retain_failed_recognition(ValueError('Timing rejected'),evidence,cache,source_sha)

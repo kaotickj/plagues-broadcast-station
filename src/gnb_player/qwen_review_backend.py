@@ -271,7 +271,7 @@ def main():
     parser.add_argument('--request', required=True)
     args = parser.parse_args()
     path = Path(args.request)
-    request = json.loads(path.read_text())
+    request = json.loads(path.read_text(encoding='utf-8'))
     started = time.monotonic()
     result = recognize(request, path.parent) if args.stage == 'qwen-asr' else align(request, path.parent)
     result.update(completed=True, elapsed_seconds=time.monotonic() - started,

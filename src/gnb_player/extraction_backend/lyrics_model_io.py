@@ -45,12 +45,122 @@ def _stamp(value):
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
 
 
+def _windows_kernel():
+    """Read identity from a Win32 handle, not an unrelated path-stat record."""
+    import ctypes
+    from ctypes import wintypes
+
+    class BasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("creation", ctypes.c_int64), ("access", ctypes.c_int64),
+            ("write", ctypes.c_int64), ("change", ctypes.c_int64),
+            ("attributes", wintypes.DWORD),
+        ]
+
+    class StandardInfo(ctypes.Structure):
+        _fields_ = [
+            ("allocation", ctypes.c_int64), ("size", ctypes.c_int64),
+            ("links", wintypes.DWORD), ("deleting", ctypes.c_ubyte),
+            ("directory", ctypes.c_ubyte),
+        ]
+
+    class FileIdInfo(ctypes.Structure):
+        _fields_ = [("volume", ctypes.c_uint64), ("identifier", ctypes.c_ubyte * 16)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    get_info = kernel.GetFileInformationByHandleEx
+    get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    get_info.restype = wintypes.BOOL
+    file_type = kernel.GetFileType
+    file_type.argtypes = [wintypes.HANDLE]
+    file_type.restype = wintypes.DWORD
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+
+    def open_path(path):
+        # Ask for the leaf itself, not its reparse target. Share access as on
+        # POSIX; the identity seal detects changes and replacement afterward.
+        handle = create(str(path), 0x80000000, 0x7, None, 3, 0x00200000, None)
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+
+    def info(handle, klass, structure):
+        output = structure()
+        if not get_info(handle, klass, ctypes.byref(output), ctypes.sizeof(output)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return output
+
+    def snapshot(handle):
+        if file_type(handle) != 1:  # FILE_TYPE_DISK
+            raise OSError("A disk file is required")
+        basic = info(handle, 0, BasicInfo)  # FileBasicInfo
+        standard = info(handle, 1, StandardInfo)  # FileStandardInfo
+        if basic.attributes & 0x410 or standard.directory or standard.deleting:
+            raise OSError("A regular non-reparse file is required")
+        file_id = info(handle, 18, FileIdInfo)  # FileIdInfo
+        identifier = bytes(file_id.identifier)
+        if not any(identifier):
+            raise OSError("No stable file identifier is available")
+        return file_id.volume, identifier, standard.size, basic.write, basic.change
+
+    return open_path, snapshot, close
+
+
+@contextmanager
+def _windows_local_file(path, *, label, maximum):
+    import msvcrt
+
+    # A model path names a local filesystem file, not an alternate data
+    # stream, UNC, extended device namespace, or pseudo-device.
+    if len(path.drive) != 2 or path.drive[1] != ':' or ':' in str(path)[2:]:
+        raise LocalModelError(f'The local {label} needs a regular file on a local Windows drive.')
+    open_path, snapshot, close = _windows_kernel()
+    handle = open_path(path)
+    try:
+        initial = snapshot(handle)
+        if not 0 < initial[2] <= maximum:
+            raise LocalModelError(f'The local {label} is empty or exceeds the supported file size: {path}')
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        handle = None  # CRT now owns it.
+        try:
+            stream = os.fdopen(descriptor, 'rb')
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with stream:
+            opened = os.fstat(stream.fileno())
+            if opened.st_size != initial[2]:
+                raise LocalModelError(f'The local {label} changed while it was opened. Retry after its update finishes.')
+            yield path, stream, opened
+            if snapshot(msvcrt.get_osfhandle(stream.fileno())) != initial:
+                raise LocalModelError(f'The local {label} changed while it was being read. No model was accepted.')
+            current = open_path(path)
+            try:
+                if snapshot(current) != initial:
+                    raise LocalModelError(f'The local {label} changed while it was being read. No model was accepted.')
+            finally:
+                close(current)
+    finally:
+        if handle is not None:
+            close(handle)
+
+
 @contextmanager
 def _local_file(path, *, label, maximum):
     """Hold one regular read-only descriptor; reject replacement or in-place edits."""
     path = Path(path).expanduser().absolute()
     descriptor = None
     try:
+        if os.name == 'nt':
+            with _windows_local_file(path, label=label, maximum=maximum) as opened:
+                yield opened
+            return
         initial = path.lstat()
         if not stat.S_ISREG(initial.st_mode):
             raise LocalModelError(f'The local {label} must be a regular file, not a symbolic link or device: {path}')

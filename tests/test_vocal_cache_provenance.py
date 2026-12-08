@@ -124,7 +124,9 @@ class VocalRoundtripTests(_VocalFixtures,unittest.TestCase):
         self.assertTrue(cache.restore(self.source,target,identity))
         a,sr=self.sf.read(self.wav,dtype='int16');b,restored_sr=self.sf.read(target,dtype='int16')
         self.assertTrue((a==b).all());self.assertEqual(sr,restored_sr)
-        self.assertEqual(audio.stat().st_mode&0o777,0o600);self.assertEqual(meta.stat().st_mode&0o777,0o600)
+        if os.name == 'posix':
+            self.assertEqual(audio.stat().st_mode&0o777,0o600)
+            self.assertEqual(meta.stat().st_mode&0o777,0o600)
         data=json.loads(meta.read_text())
         self.assertEqual(data['identity'],identity);self.assertEqual(data['version'],cache.VOCAL_SCHEMA)
         self.assertEqual(data['source_sha256'],cache.digest(self.source));self.assertEqual(data['sha256'],cache.digest(audio))

@@ -163,9 +163,8 @@ def test_worker_candidate_commit_requires_complete_supplied_words(tmp_path,omit_
     with wave.open(str(audio),'wb') as f:
         f.setnchannels(1);f.setsampwidth(2);f.setframerate(16000);f.writeframes(b'\0'*16000*2*5)
     lock=tmp_path/'shared.lock';lock.touch();ctc=tmp_path/'ctc.fixture';ctc.write_bytes(b'not a model')
-    fake=tmp_path/'json-only-fixture'
-    fake.write_text('''#!/usr/bin/python3
-import json,sys
+    fake=tmp_path/'json-only-fixture.py'
+    fake.write_text('''import json,sys
 from pathlib import Path
 p=Path(sys.argv[-1]);q=json.loads(p.read_text())
 assert sys.argv[sys.argv.index('--stage')+1]=='align'
@@ -175,7 +174,7 @@ if not q['omit_word']:words.append({'text':'me','start':3.2,'end':3.5,'region':1
 segments=[{'text':w['text'],'start':w['start'],'end':w['end'],'words':[w]} for w in words]
 result={'completed':True,'duration':5,'segments':segments,'unplaced':[],'timing':'JSON fixture, no inference','alignment_evidence':{'coverage_complete':True}}
 (p.parent/'align.json').write_text(json.dumps(result))
-''');fake.chmod(0o700)
+''',encoding='utf-8')
     request={'source':str(audio),'source_sha256':hashlib.sha256(audio.read_bytes()).hexdigest(),
              'mode':'align','title':'Fixture','reference_text':'Told me','omit_word':omit_word,
              'alignment_windows':[window(1,2,'Told'),window(3,4,'me')],
@@ -185,7 +184,23 @@ result={'completed':True,'duration':5,'segments':segments,'unplaced':[],'timing'
                        'align_python':str(fake)}}
     path=tmp_path/'request.json';path.write_text(json.dumps(request))
     worker=Path(__file__).parents[1]/'src/gnb_player/review_worker.py'
-    run=subprocess.run([sys.executable,str(worker),'--request',str(path)],capture_output=True,text=True,timeout=15)
+    # Keep a real worker subprocess while dispatching the synthetic backend
+    # through Python rather than relying on a POSIX executable shebang.
+    driver = tmp_path/'fixture-driver.py'
+    driver.write_text('''import runpy, subprocess, sys
+from pathlib import Path
+worker, fixture, request = map(Path, sys.argv[1:])
+real = subprocess.Popen
+def dispatch(command, *args, **kwargs):
+    if Path(command[0]) == fixture:
+        command = [sys.executable, str(fixture), *command[1:]]
+    return real(command, *args, **kwargs)
+subprocess.Popen = dispatch
+sys.path.insert(0, str(worker.parent))
+sys.argv = [str(worker), '--request', str(request)]
+runpy.run_path(str(worker), run_name='__main__')
+''',encoding='utf-8')
+    run=subprocess.run([sys.executable,str(driver),str(worker),str(fake),str(path)],capture_output=True,text=True,encoding='utf-8',timeout=15)
     receipt=json.loads((tmp_path/'receipt.json').read_text())
     assert receipt['workers_stopped'] and receipt['locks_released']
     assert (tmp_path/'align.json').exists() # raw evidence always retained

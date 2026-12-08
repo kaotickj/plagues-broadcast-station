@@ -1,5 +1,6 @@
 """Bounded shared-file discovery without real models, processes or downloads."""
 from pathlib import Path
+from types import SimpleNamespace
 import json
 import os
 import pytest
@@ -16,7 +17,7 @@ def locations(tmp_path,monkeypatch):
            'gpu_lock':shared/'gpu.lock'}
     monkeypatch.setattr(models,'default_data_dir',lambda:base)
     monkeypatch.setattr(models,'LINUX_SHARED_PATHS',paths)
-    monkeypatch.setattr(models.sys,'platform','linux')
+    monkeypatch.setattr(models, 'sys', SimpleNamespace(platform='linux'))
     for key in list(os.environ):
         if key.startswith('GNB_PLAYER_'):monkeypatch.delenv(key)
     return base,paths
@@ -62,7 +63,7 @@ def test_shared_install_is_resolved_without_mutating_gpu_switch_cache_or_blank_o
 
 def test_complete_user_local_install_is_kept_ahead_of_shared(locations):
     base,shared=locations;install_shared(shared)
-    install_components(base/'models',base/'torch');runtime=touch(base/'model-runtime/bin/python',executable=True)
+    install_components(base/'models',base/'torch');runtime=touch(base/('model-runtime/Scripts/python.exe' if os.name == 'nt' else 'model-runtime/bin/python'),executable=True)
     resolved,report=models.resolve_existing_models(models.discover_config())
     assert resolved.model_root==str(base/'models') and resolved.torch_home==str(base/'torch')
     assert resolved.python_path==str(runtime)
@@ -155,7 +156,7 @@ def test_no_install_retains_user_local_fallback_and_reports_missing_files(locati
 @pytest.mark.parametrize('platform',['darwin','win32'])
 def test_shared_linux_paths_are_never_probed_on_other_platforms(locations,monkeypatch,platform):
     base,shared=locations;install_shared(shared)
-    monkeypatch.setattr(models.sys,'platform',platform)
+    monkeypatch.setattr(models, 'sys', SimpleNamespace(platform=platform))
     observed=[];original=models._readable
     def readable(path):observed.append(str(path));return original(path)
     monkeypatch.setattr(models,'_readable',readable)
@@ -164,9 +165,13 @@ def test_shared_linux_paths_are_never_probed_on_other_platforms(locations,monkey
     assert all(str(base.parent/'shared') not in path for path in observed)
 
 
-def test_discovered_runtime_must_be_executable_and_incomplete_root_is_not_selected(locations):
+def test_discovered_runtime_must_be_executable_and_incomplete_root_is_not_selected(locations, monkeypatch):
     base,shared=locations
     touch(shared['python_path']);shared['model_root'].mkdir(parents=True)
+    if os.name == 'nt':
+        # Windows cannot represent POSIX chmod execute-bit denial.
+        real = models._executable
+        monkeypatch.setattr(models, '_executable', lambda path: path != shared['python_path'] and real(path))
     resolved,report=models.resolve_existing_models(models.discover_config())
     assert resolved.python_path=='' and resolved.model_root==str(base/'models')
     assert report['fields']['model_root']['missing_files']
@@ -185,11 +190,14 @@ def test_custom_path_runtime_command_remains_literal_with_correct_diagnostics(lo
     assert models.build_command(base/'recording.mp3',base/'lyrics.json',config)[0]=='python3'
 
 
-def test_gpu_status_requires_an_executable_tool_and_readable_model(locations):
+def test_gpu_status_requires_an_executable_tool_and_readable_model(locations, monkeypatch):
     _,shared=locations;install_shared(shared)
     config=models.ExtractionConfig(vulkan_binary=str(shared['vulkan_binary']),vulkan_model=str(shared['vulkan_model']),use_gpu=True,explicit_paths=['vulkan_binary','vulkan_model'])
     assert models.config_status(config)['gpu_configured']
     shared['vulkan_binary'].chmod(0o644)
+    if os.name == 'nt':
+        real = models._executable
+        monkeypatch.setattr(models, '_executable', lambda path: path != shared['vulkan_binary'] and real(path))
     assert not models.config_status(config)['gpu_configured']
     assert models.resolve_existing_models(config)[1]['fields']['vulkan_binary']['missing_files']==[str(shared['vulkan_binary'])]
 

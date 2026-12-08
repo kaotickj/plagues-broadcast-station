@@ -27,7 +27,7 @@ def stop_child(child):
         child.wait(timeout=3)
 
 def run(request_path):
-    path=Path(request_path);request=json.loads(path.read_text());out=path.parent;source=Path(request['source']);config=request['config']
+    path=Path(request_path);request=json.loads(path.read_text(encoding='utf-8'));out=path.parent;source=Path(request['source']);config=request['config']
     started=time.monotonic();deadline=started+min(480,int(config.get('timeout_seconds',480)));child=None;locks=contextlib.ExitStack()
     receipt={'status':'precheck','calls':[],'threads':'runtime-default','backend':('AMD ROCm requested' if config.get('review_device')=='rocm' else 'CPU FP32'),'source':str(source),'source_sha256':request['source_sha256'],'output_approved':False}
     def digest(p):
@@ -93,7 +93,7 @@ def run(request_path):
         if request['mode']=='extract':
             receipt['heart_weights_sha256']=digest(Path(config['heart_model'])/'model.safetensors')
             call('heart',[config['heart_python'],'-u',str(Path(__file__).with_name('review_backend.py')),'--stage','heart','--request',str(path)],max(1,deadline-time.monotonic()-45))
-            h=json.loads((out/'heart.json').read_text())
+            h=json.loads((out/'heart.json').read_text(encoding='utf-8'))
             if not h['text'].strip():raise ValueError('No candidate text. Empty output does not establish an instrumental.')
             regions=h['regions'];held=inspect_regions(regions)
         else:
@@ -106,7 +106,7 @@ def run(request_path):
         request['held_passages']=held;atomic_json(path,request)
         if any(r['text'].strip() and i not in blocked for i,r in enumerate(regions)):
             call('align',[config['align_python'],'-u',str(Path(__file__).with_name('review_backend.py')),'--stage','align','--request',str(path)],min(120,max(1,deadline-time.monotonic())))
-            a=json.loads((out/'align.json').read_text());assert a['completed']
+            a=json.loads((out/'align.json').read_text(encoding='utf-8'));assert a['completed']
         else:
             a={'segments':[],'duration':duration,'unplaced':[],'timing':'No alignment: all proposed text held for listening review.'}
             emit('progress',message='Repetitive text held without alignment. Listen and review the raw passage; this does not identify an instrumental.')

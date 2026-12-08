@@ -12,11 +12,12 @@ worker_data = [(str(package / name), "gnb_player")
                             "model_install_worker.py", "model_discovery.py")]
 worker_data += [(str(path), "gnb_player/extraction_backend")
                 for path in sorted((package / "extraction_backend").glob("*.py"))]
-# Explicit operational readiness tools are data for an external Python; they
-# never run during packaging or normal player startup.
-readiness_data = [(str(root / "scripts" / name), "readiness_tools")
-                  for name in ("linux_installer.py", "rc10_hotfix.py", "rc10-neighbour-guard-policy.json",
-                               "controlled_activation.py", "station_snapshot.py")]
+# Explicit Linux operational readiness tools require a supported external
+# Python and POSIX no-follow operations. Windows does not ship these tools.
+readiness_data = ([(str(root / "scripts" / name), "readiness_tools")
+                   for name in ("linux_installer.py", "rc10_hotfix.py", "rc10-neighbour-guard-policy.json",
+                                "controlled_activation.py", "station_snapshot.py")]
+                  if sys.platform.startswith("linux") else [])
 assets = [(str(path), "assets") for path in (root / "assets").glob("*") if path.is_file()]
 assets += [(str(path), "gnb_player/assets")
            for path in (package / "assets").glob("*") if path.is_file()]

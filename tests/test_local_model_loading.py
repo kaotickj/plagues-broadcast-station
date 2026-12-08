@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+import os
 import sys
 from unittest.mock import Mock
 
@@ -116,7 +117,13 @@ def test_nonregular_missing_empty_checkpoint_never_loaded(bundle, runtime, tmp_p
     if kind == 'empty': path.touch()
     elif kind == 'directory': path.mkdir()
     elif kind == 'symlink':
-        target = tmp_path / 'target'; target.write_bytes(b'unchanged'); path.symlink_to(target)
+        target = tmp_path / 'target'; target.write_bytes(b'unchanged')
+        try:
+            path.symlink_to(target)
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                pytest.skip('This Windows runner cannot create a symlink fixture')
+            raise
     elif kind == 'fifo':
         import os
         if not hasattr(os, 'mkfifo'): pytest.skip('POSIX fifo unavailable')
@@ -133,9 +140,24 @@ def test_changed_file_during_load_is_not_accepted(bundle, runtime, checkpoint, c
         assert stream.read() == b'disposable non-model fixture'
         if change == 'replace':
             replacement = checkpoint.with_name('replacement')
-            replacement.write_bytes(b'different bytes'); replacement.replace(checkpoint)
+            replacement.write_bytes(b'different bytes')
+            try:
+                replacement.replace(checkpoint)
+            except PermissionError:
+                if os.name != 'nt':
+                    raise
+                # Some Windows configurations deny the competing rename even
+                # with shared-delete. A rejected replacement is safe, not a
+                # test of the identity check; use an observable change below.
+                checkpoint.write_bytes(b'changed')
         elif change == 'modify': checkpoint.write_bytes(b'changed')
-        else: checkpoint.unlink()
+        else:
+            try:
+                checkpoint.unlink()
+            except PermissionError:
+                if os.name != 'nt':
+                    raise
+                checkpoint.write_bytes(b'changed')
         return runtime.original
     runtime.torch.load.side_effect = load
     with pytest.raises(model_io.LocalModelError, match='changed'):

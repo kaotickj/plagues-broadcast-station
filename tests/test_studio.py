@@ -20,7 +20,7 @@ class StudioTests(unittest.TestCase):
     def test_full_roundtrip_unknown_fields_and_paths(self):
         path,data=self.backup();prepared,missing,_=s.prepare_import(path,self.target);result=s.import_studio(self.target,prepared)
         self.assertEqual(result,prepared);self.assertEqual(s.read_json(self.target/'settings.json')['plugin_extra'],self.files['settings.json']['plugin_extra'])
-        self.assertEqual(result['session.json']['tracks'][0]['custom_tag'],'keep');self.assertEqual(result['session.json']['tracks'][0]['path'],str(self.target/'song.wav'))
+        self.assertEqual(result['session.json']['tracks'][0]['custom_tag'],'keep');self.assertEqual(result['session.json']['tracks'][0]['path'],str((self.target/'song.wav').resolve()))
         self.assertEqual(result['broadcast-settings.json']['broadcast_extra'],'keep');self.assertFalse(result['broadcast-settings.json']['remember'])
         self.assertTrue(result['lyrics-review-runtime.json']['custom_review']);self.assertIn('/missing/python',missing)
         second=s.make_backup(self.target)
@@ -68,8 +68,8 @@ class StudioTests(unittest.TestCase):
         data['files']['settings.json']['extraction']['gpu_python_path']='C:\\Users\\Jay\\runtimes\\python.exe'
         data['files']['session.json']['tracks'][0]['path']='C:\\Users\\Jay\\Music\\song.wav';path.write_text(json.dumps(data))
         files,missing,_=s.prepare_import(path,self.target,home_root=self.root/'new-home')
-        self.assertEqual(files['settings.json']['extraction']['gpu_python_path'],str(self.root/'new-home/runtimes/python.exe'))
-        self.assertEqual(files['session.json']['tracks'][0]['path'],str(self.root/'new-home/Music/song.wav'));self.assertTrue(missing)
+        self.assertEqual(files['settings.json']['extraction']['gpu_python_path'],str((self.root/'new-home/runtimes/python.exe').resolve()))
+        self.assertEqual(files['session.json']['tracks'][0]['path'],str((self.root/'new-home/Music/song.wav').resolve()));self.assertTrue(missing)
     def test_untrusted_secret_backup_rejected(self):
         path,data=self.backup();data['files']['settings.json']['api_key']='DO_NOT_IMPORT';path.write_text(json.dumps(data))
         with self.assertRaises(ValueError):s.prepare_import(path,self.target)

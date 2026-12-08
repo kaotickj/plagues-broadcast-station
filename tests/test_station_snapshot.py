@@ -9,6 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
+requires_posix_snapshot = os.open in os.supports_dir_fd and hasattr(os, 'O_NOFOLLOW')
+pytestmark = pytest.mark.skipif(not requires_posix_snapshot, reason='Linux operational snapshot requires directory-relative no-follow primitives')
+
 PATH=Path(__file__).resolve().parents[1]/'scripts/station_snapshot.py'
 spec=importlib.util.spec_from_file_location('station_snapshot_under_test',PATH)
 snapshot=importlib.util.module_from_spec(spec);sys.modules[spec.name]=snapshot;spec.loader.exec_module(snapshot)

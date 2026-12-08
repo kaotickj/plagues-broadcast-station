@@ -54,6 +54,9 @@ def layout(tmp_path, monkeypatch):
             monkeypatch.delenv(name)
     monkeypatch.setattr(extraction, 'default_data_dir', lambda: userbase)
     monkeypatch.setattr(extraction, 'LINUX_SHARED_PATHS', paths)
+    # These Qt tests exercise the synthetic Linux shared layout on either host;
+    # non-Linux exclusion is covered independently by the router tests.
+    monkeypatch.setattr(extraction, 'sys', SimpleNamespace(platform='linux'))
 
     def file(path, *, executable=False):
         path = Path(path)

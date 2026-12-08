@@ -36,6 +36,8 @@ def test_arguments_are_separate_and_no_capture_device_or_shell_is_used(tmp_path)
     assert args[args.index('-r:v')+1]==str(config.fps)
     assert args.index('-r:v')>max(i for i,arg in enumerate(args) if arg=='-i')
     assert args[args.index('-framerate')+1]==str(config.fps)
+    assert args[args.index('-fpsprobesize')+1]=='0'
+    assert args.index('-fpsprobesize')<args.index('-i')
     assert 'tcp://127.0.0.1:12345?timeout=5000000' in args
     assert 'tcp://127.0.0.1:12346?timeout=5000000' in args
     assert not any(x in args for x in ['x11grab','gdigrab','dshow','pulse','alsa'])
@@ -69,8 +71,9 @@ def test_real_ten_second_recording_has_synchronized_video_and_actual_tone(tmp_pa
     app=QApplication.instance() or QApplication([])
     output=tmp_path/'native-program.mp4'
     config=BroadcastConfig(target=str(output),width=640,height=360,fps=15,bitrate_kbps=900)
-    session=BroadcastSession();errors=[];messages=[]
+    session=BroadcastSession();errors=[];messages=[];diagnostics=[]
     session.error.connect(errors.append);session.status.connect(messages.append)
+    session.diagnostic.connect(diagnostics.append)
     initial=QImage(640,360,QImage.Format.Format_RGB32);initial.fill(QColor('#112c37'))
     session.set_video_frame(initial);session.start(config)
     # FFmpeg opens the video and audio inputs before the encoder's clock starts.
@@ -83,6 +86,9 @@ def test_real_ten_second_recording_has_synchronized_video_and_actual_tone(tmp_pa
             app.processEvents();time.sleep(.02)
         assert not errors,errors
         assert any('Recording clean' in message for message in messages),'Encoder did not become ready within twelve seconds'
+    except AssertionError as error:
+        session.stop();session.wait(12);app.processEvents()
+        raise AssertionError(f'{error}; errors={errors}; status={messages}; diagnostics={diagnostics[-6:]}') from error
     except BaseException:
         session.stop();session.wait(12)
         raise

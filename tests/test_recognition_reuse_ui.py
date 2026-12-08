@@ -45,7 +45,7 @@ def test_cache_choice_persists_and_is_explicitly_applied_to_next_job(window,tmp_
     args=build_command(track.path,tmp_path/'not-executed.json',config)
     config=ExtractionConfig.from_dict(json.loads(args[args.index('--config-json')+1]))
     assert config.reuse_recognition is enabled
-    with patch.dict(os.environ,{},clear=True):
+    with patch.dict(os.environ,{'HOME':str(tmp_path),'USERPROFILE':str(tmp_path)},clear=True):
         extract_worker.prepare_environment(config)
         assert os.environ['GNB_LYRICS_FRESH_RECOGNITION']==('0' if enabled else '1')
 
