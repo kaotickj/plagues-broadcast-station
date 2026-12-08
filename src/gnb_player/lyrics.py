@@ -65,7 +65,7 @@ def cue_is_active(cue, seconds, document=None):
     Explicit holes *inside* a word/group and disabled words retain their existing
     hiding meaning. Owner-confirmed instrumental exclusions also take precedence.
     """
-    try: partial_tokens(cue)
+    try: layout = partial_tokens(cue)
     except (ValueError, TypeError, AttributeError): return False
     start, end, words = (cue['start'], cue['end'], cue.get('words', [])) if isinstance(cue, dict) else (cue.start, cue.end, cue.words)
     if not start <= seconds < end:
@@ -80,6 +80,10 @@ def cue_is_active(cue, seconds, document=None):
     if not explicit or any(word_is_active(word, seconds) for word in words):return True
     data=[w if isinstance(w,dict) else w.to_dict() for w in words]
     if any(w['start']<=seconds<w['end'] for w in data):return False
+    marker = cue.get('partial_timing', {}) if isinstance(cue, dict) else cue.metadata.get('partial_timing', {})
+    if layout is not None and marker.get('version') == 'lyric-edit-partial-tokens-1':
+        # Edited text still displays at the original line bounds, including plain edge words.
+        return True
     return any(a['end']<=seconds<b['start'] and a.get('highlight_allowed',True) is not False
                and b.get('highlight_allowed',True) is not False
                for a,b in zip(data,data[1:]))

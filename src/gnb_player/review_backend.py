@@ -1,7 +1,7 @@
 """Pinned local Heart/CTC adapters, executed only in installed model runtimes."""
 from pathlib import Path
-import argparse, json, os, time, resource, sys
-from review_capture import atomic_json, save_sequences, compact_segments
+import argparse, json, os, time, sys
+from review_capture import atomic_json, save_sequences, compact_segments, peak_rss_kib
 from review_repetition import held_indices
 from alignment_contract import alignment_regions, validate_native_words
 from recognition_policy import audio_only_policy
@@ -42,7 +42,7 @@ def align(request,out):
     torch.set_num_threads(6);torch.set_num_interop_threads(1)
     audio,sr=sf.read(request['wav'],dtype='float32');assert sr==16000 and audio.ndim==1
     duration=len(audio)/sr
-    regions=json.loads((out/'heart.json').read_text())['regions'] if request['mode']=='extract' else alignment_regions(request,duration)
+    regions=json.loads((out/'heart.json').read_text(encoding='utf-8'))['regions'] if request['mode']=='extract' else alignment_regions(request,duration)
     bundle=torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H;model=bundle.get_model().to('cpu').eval();labels={x:i for i,x in enumerate(bundle.get_labels())}
     emissions=[];times=[];block=20*sr
     for first in range(0,len(audio),block):
@@ -98,11 +98,11 @@ def align(request,out):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--stage',choices=['heart','align'],required=True);p.add_argument('--request',required=True);a=p.parse_args()
-    request=json.loads(Path(a.request).read_text());out=Path(a.request).parent
+    request=json.loads(Path(a.request).read_text(encoding='utf-8'));out=Path(a.request).parent
     os.environ.update(HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',OMP_NUM_THREADS='6',MKL_NUM_THREADS='6',OPENBLAS_NUM_THREADS='6',TORCH_HOME=str(out/'torch-cache'))
     import socket
     def offline(*args,**kwargs):raise RuntimeError('Review models are offline; downloads are disabled.')
     socket.create_connection=offline;socket.socket.connect=offline
     started=time.monotonic();result=heart(request,out) if a.stage=='heart' else align(request,out)
-    result.update(completed=True,elapsed_seconds=time.monotonic()-started,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    result.update(completed=True,elapsed_seconds=time.monotonic()-started,peak_rss_kib=peak_rss_kib())
     atomic_json(out/(a.stage+'.json'),result,exclusive=True)

@@ -107,10 +107,15 @@ def build_command(config: BroadcastConfig, video_port: int, audio_port: int) -> 
     destination = str(Path(config.target).expanduser().resolve()) if config.mode == "record" else config.target
     command = [
         config.ffmpeg_path, "-hide_banner", "-loglevel", "warning", "-nostdin", "-n",
-        "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgb24",
+        # Some FFmpeg builds expose thread_queue_size only for output. Both
+        # explicitly typed inputs use FFmpeg defaults; app feeds stay bounded.
+        "-f", "rawvideo", "-pixel_format", "rgb24",
         "-video_size", f"{config.width}x{config.height}", "-framerate", str(config.fps),
+        # This raw input already has an explicit rate; do not block awaiting
+        # more video frames while FFmpeg opens the second (audio) feed.
+        "-fpsprobesize", "0",
         "-analyzeduration", "0", "-probesize", "32", "-i", f"tcp://127.0.0.1:{video_port}?timeout=5000000",
-        "-thread_queue_size", "64", "-f", "f32le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS),
+        "-f", "f32le", "-ar", str(AUDIO_RATE), "-ac", str(AUDIO_CHANNELS),
         "-analyzeduration", "0", "-probesize", "32", "-i", f"tcp://127.0.0.1:{audio_port}?timeout=5000000",
         "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-preset", "veryfast",
         "-tune", "zerolatency", "-threads", "2", "-b:v", f"{config.bitrate_kbps}k",

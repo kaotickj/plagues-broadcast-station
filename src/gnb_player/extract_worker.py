@@ -224,8 +224,18 @@ def save_failure_evidence(cache: Path, evidence: dict, fingerprint: str, message
     if len(payload) > MAX_LYRIC_BYTES:
         raise ValueError('The failed-extraction diagnostic exceeds the private file limit.')
     directory = cache / 'failures'
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     target = directory / (fingerprint + '-' + uuid.uuid4().hex + '.json')
+    if os.name == 'nt':
+        try:
+            from .windows_draft_storage import opened_directory
+        except ImportError:
+            from windows_draft_storage import opened_directory
+        with opened_directory(directory.absolute(), create=True) as pinned:
+            temporary = '.failure-' + uuid.uuid4().hex + '.tmp'
+            if not pinned.publish(target.name, temporary, payload, original=None, maximum=MAX_LYRIC_BYTES):
+                raise FileExistsError('A failure record already has this name; nothing was replaced.')
+        return target
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=directory, prefix='.failure-', delete=False) as stream:

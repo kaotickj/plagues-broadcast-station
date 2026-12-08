@@ -51,7 +51,8 @@ def test_complete_raw_roundtrip_is_lossless_private_and_read_copy(request_identi
     assert cache.write_primary(path, raw, request_identity)
     assert raw == original
     assert cache.read_primary(path, request_identity) == original
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name == 'posix':
+        assert path.stat().st_mode & 0o777 == 0o600
     first = cache.read_primary(path, request_identity)
     first['transcription'][0]['text'] = 'edited caller copy'
     assert cache.read_primary(path, request_identity) == original
@@ -172,11 +173,11 @@ def test_cached_long_zero_evidence_still_fails_original_alignment_guard(request_
 
 def test_cache_write_failure_is_optional_and_keeps_other_files(request_identity, monkeypatch, tmp_path):
     path = cache_path(request_identity)
-    protected = tmp_path / 'operator-lyrics.json'; protected.write_text('雨 — retain my work')
+    protected = tmp_path / 'operator-lyrics.json'; protected.write_text('雨 — retain my work',encoding='utf-8')
     def fail(*args, **kwargs): raise OSError('fixture: disk full or read-only cache')
     monkeypatch.setattr(cache, 'atomic', fail)
     assert not cache.write_primary(path, raw_recognition(), request_identity)
-    assert protected.read_text() == '雨 — retain my work'
+    assert protected.read_text(encoding='utf-8') == '雨 — retain my work'
 
 
 def _identity_module():

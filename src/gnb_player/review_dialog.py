@@ -118,7 +118,7 @@ class LyricsReviewDialog(QDialog):
         self.edit_tabs=QTabWidget();split.addWidget(self.edit_tabs)
         text_panel=QWidget();right=QVBoxLayout(text_panel);self.phrase=QPlainTextEdit();self.phrase.setMinimumHeight(70);self.phrase.setPlaceholderText('Select a phrase to correct its words. Empty text removes only that phrase.');right.addWidget(self.phrase)
         self.apply_button=self.button('Apply phrase correction',self.apply_phrase);right.addWidget(self.apply_button)
-        tip=QLabel('Word-count changes preserve grouped timing and gaps. Use Timing to adjust a word, group or passage.');tip.setWordWrap(True);right.addWidget(tip);self.edit_tabs.addTab(text_panel,'Text')
+        tip=QLabel('Text only. Unchanged words keep their timings. New or changed words stay plain until aligned in Timing review.');tip.setWordWrap(True);right.addWidget(tip);self.edit_tabs.addTab(text_panel,'Lyrics review')
         timing_panel=QWidget();timing=QVBoxLayout(timing_panel);timing.setContentsMargins(6,6,6,6)
         self.timing_target=QComboBox();self.timing_target.setAccessibleName('Timing target: phrase, word or group');self.timing_target.currentIndexChanged.connect(self.select_timing_target);timing.addWidget(self.timing_target)
         form=QFormLayout();self.start_bound=QDoubleSpinBox();self.end_bound=QDoubleSpinBox()
@@ -133,7 +133,7 @@ class LyricsReviewDialog(QDialog):
         self.offset_button=self.button('Apply offset',lambda:self.move_timing(self.offset_seconds.value()));row.addWidget(self.offset_button);timing.addLayout(row)
         tip=QLabel('Bounds change outer edges; offsets move all selected anchors together. Internal gaps and instrumental exclusions remain. Ctrl/Shift selects multiple phrases.');tip.setWordWrap(True);timing.addWidget(tip)
         self.group_timing_button=self.button('Use supported phrase timing',self.group_uncertain_timing);self.group_timing_button.setToolTip('After listening, group a phrase with unresolved word times over its existing supported intervals. No individual word times are invented.');timing.addWidget(self.group_timing_button)
-        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(timing_panel);self.edit_tabs.addTab(scroll,'Timing (advanced)');self.edit_tabs.setCurrentIndex(0)
+        scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setWidget(timing_panel);self.edit_tabs.addTab(scroll,'Timing review');self.edit_tabs.setCurrentIndex(0)
         held_scroll=QScrollArea();held_scroll.setWidgetResizable(True);held_scroll.setWidget(self.held_panel);self.edit_tabs.addTab(held_scroll,'Held passages')
         names=QWidget();names_layout=QVBoxLayout(names)
         note=QLabel('Automatic vocabulary hints are OFF. Load a recording-specific profile to review known name confusions. Suggestions never enter the recognizer prompt or replace words without your decision.');note.setWordWrap(True);names_layout.addWidget(note)
@@ -146,7 +146,7 @@ class LyricsReviewDialog(QDialog):
         self.passage_actions=QWidget();passage_row=QHBoxLayout(self.passage_actions);passage_row.setContentsMargins(0,0,0,0)
         self.listen_passage_button=self.button('Listen to this passage',self.listen_passage);self.realign_passage_button=self.button('Re-align this passage',self.realign_passage)
         self.realign_passage_button.setToolTip('Uses the edited words in this selected passage. The rest of the track keeps its timing. No timestamps to enter.')
-        passage_row.addWidget(self.listen_passage_button);passage_row.addWidget(self.realign_passage_button)
+        passage_row.addWidget(self.listen_passage_button);timing.addWidget(self.realign_passage_button)
         self.recover_words_button=self.button('Recover word highlights',self.recover_highlights)
         self.recover_words_button.setToolTip('Recover individual word highlights from native times already stored in this draft. All recoverable automatic groups are handled together. No model run or invented timestamps; Undo restores the prior draft.')
         passage_row.addWidget(self.recover_words_button)
@@ -212,7 +212,7 @@ class LyricsReviewDialog(QDialog):
         if 0<=row<len(self.document.segments):
             self.table.selectRow(row);self.edit_tabs.setCurrentIndex(0)
             self.seek(max(0,self.document.segments[row].start-1))
-            self.status.setText('Edit the selected words, then Re-align this passage. Other timings stay unchanged. Undo is available.')
+            self.status.setText('Apply a text correction here without changing timestamps. To run alignment, open Timing review.')
 
     def listen_passage(self):
         row=self.table.currentRow()
@@ -222,7 +222,13 @@ class LyricsReviewDialog(QDialog):
 
     def realign_passage(self):
         if self.busy:return
-        self.apply_phrase()
+        row=self.table.currentRow()
+        if not 0<=row<len(self.document.segments):
+            self.status.setText('Select a phrase first.');return
+        if self.phrase.toPlainText().strip()!=self.document.segments[row].text.strip():
+            self.status.setText('Apply or discard the pending words in Lyrics review before running timing alignment.')
+            self.edit_tabs.setCurrentIndex(0)
+            return
         self.start_job('align',source='passage')
 
     def recover_highlights(self):
@@ -390,7 +396,7 @@ class LyricsReviewDialog(QDialog):
     def apply_phrase(self):
         i=self.table.currentRow()
         if i<0:return
-        try:self._accept_edit(edit_phrase(self.document,i,self.phrase.toPlainText()),'Text correction applied')
+        try:self._accept_edit(edit_phrase(self.document,i,self.phrase.toPlainText()),'Text correction applied; no timestamps moved')
         except Exception as e:self.status.setText(str(e))
 
     def load_vocabulary(self):

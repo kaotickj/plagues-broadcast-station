@@ -80,6 +80,24 @@ def test_instrumental_notes_rotate_on_audio_clock_without_flicker(stage):
     assert not stage._is_instrumental()
 
 
+
+def test_windows_instrumental_notes_draw_distinct_shapes_without_fonts(stage, monkeypatch):
+    from types import SimpleNamespace
+    from gnb_player import stage as stage_module
+    monkeypatch.setattr(stage_module, "sys", SimpleNamespace(platform="win32"))
+    stage.set_track("Windows vector note fixture")
+    stage.set_visual_settings(motion=False)
+    stage.set_lyrics(SimpleNamespace(segments=[], metadata={"instrumental": True}))
+    stage._note_patterns = ["🎵   🎵   🎵", "🎶   🎶   🎶"]
+    stage.set_playback(0, 120, False)
+    original = stage.render_frame(1280, 720)
+    assert stage.render_frame(1280, 720) == original
+    stage.set_playback(INSTRUMENTAL_NOTE_SECONDS, 120, False)
+    assert stage.render_frame(1280, 720).copy(120, 207, 1040, 271) != original.copy(120, 207, 1040, 271)
+    stage.set_playback(0, 120, False)
+    assert stage.render_frame(1280, 720) == original
+
+
 def test_actual_audio_changes_waveform_and_zero_audio_stays_flat(stage):
     stage.set_playback(0,100,True)
     stage.set_waveform(np.ones(4096,dtype=np.float32)*.25)

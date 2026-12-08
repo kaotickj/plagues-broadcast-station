@@ -89,7 +89,7 @@ def test_exact_lyric_alignment_does_not_require_a_primary_asr_model(tmp_path):
 
 def test_worker_passes_resolved_component_paths_and_selected_engine(tmp_path):
     config = selected_config(tmp_path)
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, {'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path)}, clear=True):
         worker.prepare_environment(config)
         paths = effective_model_paths(config)
         assert os.environ["GNB_LYRICS_TRANSCRIPTION_MODEL"] == str(paths["transcription"])
@@ -102,7 +102,7 @@ def test_worker_passes_resolved_component_paths_and_selected_engine(tmp_path):
 
 def test_path_router_keeps_primary_secondary_and_large_rechecks_distinct(tmp_path):
     config = selected_config(tmp_path)
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, {'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path)}, clear=True):
         worker.prepare_environment(config)
         backend = load_backend("lyrics_pipeline")
         assert backend.model_path("large-v3") == Path(config.transcription_model_path)

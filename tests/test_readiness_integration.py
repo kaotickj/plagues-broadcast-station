@@ -14,6 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
+# The journaled Linux installer/activation tools are not part of the Windows
+# application; tests for app-level recognition/draft recovery stay enabled.
+pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux installer and activation qualification')
+
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 

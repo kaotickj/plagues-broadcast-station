@@ -1,6 +1,7 @@
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path
-import json,os,tempfile
+import json,os,stat,sys,tempfile
 
 def atomic_json(path, value, exclusive=False):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -11,11 +12,50 @@ def atomic_json(path, value, exclusive=False):
         with tempfile.NamedTemporaryFile(prefix='.'+path.name+'.',suffix='.tmp',dir=path.parent,delete=False) as f:
             tmp=Path(f.name);f.write(payload);f.flush();os.fsync(f.fileno())
         os.replace(tmp,path);tmp=None
-        fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
-        try:os.fsync(fd)
-        finally:os.close(fd)
+        # Win32 lacks a directory descriptor for fsync; the file was
+        # flushed before the atomic replace on all platforms.
+        if hasattr(os,'O_DIRECTORY'):
+            fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
     finally:
         if tmp is not None:tmp.unlink(missing_ok=True)
+
+def peak_rss_kib():
+    """Optional process telemetry, not an execution requirement."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak // 1024 if sys.platform == 'darwin' else peak
+
+
+@contextmanager
+def review_lease(path):
+    """Nonblocking private-job lease on Linux and Windows; close releases it."""
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('The review coordination lock must not be a symbolic link.')
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        opened, current = os.fstat(fd), path.lstat()
+        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(opened, current):
+            raise ValueError('The review coordination lock must be a stable regular file.')
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                # A CRT byte-range lease may extend past EOF without writing.
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise RuntimeError('Could not acquire the review coordination lock. Wait for the current job or check the lock permissions.') from error
+        yield
+    finally:
+        os.close(fd)
+
 
 def plain(value):
     if hasattr(value,'detach'):value=value.detach().cpu()

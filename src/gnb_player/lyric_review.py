@@ -227,11 +227,24 @@ def edit_document(document: LyricsDocument, rows) -> LyricsDocument:
         candidates += [i for i, cue in enumerate(document.segments) if i not in used and cue.text == text and i not in candidates]
         if not candidates and index < len(document.segments) and index not in used:
             candidates = [index]
-        metadata = deepcopy(document.segments[candidates[0]].metadata) if candidates else {}
+        prior = document.segments[candidates[0]] if candidates else None
         if candidates:
             used.add(candidates[0])
-        cues.append(Cue(text, start, end, [], metadata))
-        alignment.append(index)
+        if prior and prior.words and (prior.start, prior.end) == (start, end):
+            from .review_core import replace_phrase_text, phrase_edit_evidence
+            corrected = replace_phrase_text(prior, text)
+            cues.append(corrected)
+            result.metadata.setdefault('edits', []).append(phrase_edit_evidence(prior, text))
+            if not corrected.words or partial_tokens(corrected) is not None:
+                alignment.append(index)
+        else:
+            from .review_partial import retire_partial_mapping
+            metadata = retire_partial_mapping(prior.metadata, 'Line timing replaced; prior support is no longer active.') if prior else {}
+            archived = metadata.pop('native_timing_issues', None)
+            if archived and not metadata.get('superseded_partial_mappings'):
+                metadata.setdefault('superseded_native_timing_issues', []).extend(archived)
+            cues.append(Cue(text, start, end, [], metadata))
+            alignment.append(index)
     result.segments = cues
     if alignment:
         result.human_review["alignment_needed"] = alignment

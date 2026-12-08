@@ -1,7 +1,7 @@
 """Bounded, cancellable review-only model controller. Never approves or publishes."""
 from pathlib import Path
-import argparse, contextlib, fcntl, hashlib, json, os, signal, subprocess, sys, time, wave
-from review_capture import atomic_json
+import argparse, contextlib, hashlib, json, os, signal, subprocess, sys, time, wave
+from review_capture import atomic_json, review_lease
 from review_repetition import inspect_regions, held_indices
 from alignment_contract import alignment_regions, require_supplied_text_coverage
 from recognition_policy import audio_only_policy
@@ -27,8 +27,8 @@ def stop_child(child):
         child.wait(timeout=3)
 
 def run(request_path):
-    path=Path(request_path);request=json.loads(path.read_text());out=path.parent;source=Path(request['source']);config=request['config']
-    started=time.monotonic();deadline=started+min(480,int(config.get('timeout_seconds',480)));child=None;locks=[]
+    path=Path(request_path);request=json.loads(path.read_text(encoding='utf-8'));out=path.parent;source=Path(request['source']);config=request['config']
+    started=time.monotonic();deadline=started+min(480,int(config.get('timeout_seconds',480)));child=None;locks=contextlib.ExitStack()
     receipt={'status':'precheck','calls':[],'threads':'runtime-default','backend':('AMD ROCm requested' if config.get('review_device')=='rocm' else 'CPU FP32'),'source':str(source),'source_sha256':request['source_sha256'],'output_approved':False}
     def digest(p):
         with Path(p).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -62,15 +62,12 @@ def run(request_path):
     try:
         if config.get('review_device')=='rocm' and config.get('backend')!='qwen':raise ValueError('Optional GPU review supports Qwen only; select CPU for Heart/CTC.')
         receipt['recognition_policy']=audio_only_policy(request)
-        if os.geteuid()==0:raise ValueError('Model review must run as an ordinary user.')
+        if getattr(os,'geteuid',lambda:None)()==0:raise ValueError('Model review must run as an ordinary user.')
         if request.get('instrumental'):raise ValueError('Known instrumentals bypass model generation; save the designation in review.')
         if request['mode'] not in ('extract','align'):raise ValueError('Unknown review mode.')
         if digest(source)!=request['source_sha256']:raise ValueError('Recording changed before review.')
         if source.stat().st_size>2*1024**3:raise ValueError('Recording exceeds2GiB limit.')
-        for lockpath,flags in [(Path(request['local_lock']),os.O_RDWR|os.O_CREAT)]:
-            fd=os.open(lockpath,flags|os.O_NOFOLLOW,0o600);locks.append(fd)
-            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            except BlockingIOError:raise RuntimeError('Another model job holds the coordination lock. Try after it finishes.')
+        locks.enter_context(review_lease(request['local_lock']))
         call('decode',['ffmpeg','-v','error','-nostdin','-threads',str(os.cpu_count() or 1),'-protocol_whitelist','file,pipe','-i',str(source),'-t','901','-vn','-sn','-ar','16000','-ac','1',str(out/'audio.wav')],30,False)
         with wave.open(str(out/'audio.wav')) as w:duration=w.getnframes()/w.getframerate()
         if not 1<=duration<=900:raise ValueError('Review one recording of at most15minutes; audio was not silently truncated.')
@@ -96,7 +93,7 @@ def run(request_path):
         if request['mode']=='extract':
             receipt['heart_weights_sha256']=digest(Path(config['heart_model'])/'model.safetensors')
             call('heart',[config['heart_python'],'-u',str(Path(__file__).with_name('review_backend.py')),'--stage','heart','--request',str(path)],max(1,deadline-time.monotonic()-45))
-            h=json.loads((out/'heart.json').read_text())
+            h=json.loads((out/'heart.json').read_text(encoding='utf-8'))
             if not h['text'].strip():raise ValueError('No candidate text. Empty output does not establish an instrumental.')
             regions=h['regions'];held=inspect_regions(regions)
         else:
@@ -109,7 +106,7 @@ def run(request_path):
         request['held_passages']=held;atomic_json(path,request)
         if any(r['text'].strip() and i not in blocked for i,r in enumerate(regions)):
             call('align',[config['align_python'],'-u',str(Path(__file__).with_name('review_backend.py')),'--stage','align','--request',str(path)],min(120,max(1,deadline-time.monotonic())))
-            a=json.loads((out/'align.json').read_text());assert a['completed']
+            a=json.loads((out/'align.json').read_text(encoding='utf-8'));assert a['completed']
         else:
             a={'segments':[],'duration':duration,'unplaced':[],'timing':'No alignment: all proposed text held for listening review.'}
             emit('progress',message='Repetitive text held without alignment. Listen and review the raw passage; this does not identify an instrumental.')
@@ -138,7 +135,7 @@ def run(request_path):
     except BaseException as e:receipt.update(status='failed',error=str(e));emit('error',message=str(e))
     finally:
         stop_child(child)
-        for fd in locks:os.close(fd)
+        locks.close()
         receipt.update(elapsed_seconds=time.monotonic()-started,workers_stopped=True,locks_released=True)
         atomic_json(out/'receipt.json',receipt)
     return 0 if receipt['status']=='candidate_ready' else 2

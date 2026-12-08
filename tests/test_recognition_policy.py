@@ -180,6 +180,9 @@ def test_high_confidence_credit_gets_fresh_review_but_is_not_deleted_on_blank_pa
 
 
 def test_independent_review_raw_cache_is_policy_bound_and_preserves_diagnostics(tmp_path,monkeypatch):
+    model_folder=tmp_path/'independent-model';model_folder.mkdir()
+    (model_folder/'tokenizer.json').write_text('{}', encoding='utf-8')
+    monkeypatch.setattr(pipeline,'model_path',lambda *a,**kw:model_folder)
     from gnb_player.extraction_backend import lyrics_review as review
     import importlib
     lyrics_identity=importlib.import_module('gnb_player.extraction_backend.lyrics_identity')
@@ -191,10 +194,13 @@ def test_independent_review_raw_cache_is_policy_bound_and_preserves_diagnostics(
     paths=[];saved=[]
     cache=SimpleNamespace(evidence_path=lambda a,s,k:paths.append(k) or tmp_path/'cache.json',read_evidence=lambda *a:None,write_evidence=lambda *a:saved.append(a))
     modules={'lyrics_acceleration':SimpleNamespace(enabled=lambda:False,recognize_windows=None,GpuCapacityDeferred=ValueError),
-             'lyrics_pipeline':pipeline,'lyrics_cache':cache,'faster_whisper':SimpleNamespace(WhisperModel=lambda *a,**kw:model)}
+             'lyrics_pipeline':pipeline,'lyrics_cache':cache,'faster_whisper':SimpleNamespace(WhisperModel=Mock(return_value=model))}
     evidence={}
     with patch.dict(sys.modules,modules),patch.object(pipeline,'release_memory'):
         result=review.recognize(np.zeros(16000),16000,[('full',0,1)],'medium.en',lambda *a:None,evidence=evidence)
+    modules['faster_whisper'].WhisperModel.assert_called_once()
+    assert modules['faster_whisper'].WhisperModel.call_args.args[0]==str(model_folder)
+    assert modules['faster_whisper'].WhisperModel.call_args.kwargs['local_files_only'] is True
     assert result['full'][0]['text']=='Rain'
     assert model.transcribe.call_args.kwargs['initial_prompt'] is None
     assert evidence['settings']['prompt']==''

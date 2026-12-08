@@ -6,7 +6,7 @@ selected recording's SHA256. This module does not align, publish or play text.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -128,6 +128,19 @@ def _directory(path: Path, *, create=False):
     These capabilities are supported by the current Linux target. A platform
     without them fails closed, rather than silently using weaker path checks.
     """
+    if os.name == 'nt':
+        try:
+            try:
+                from .windows_draft_storage import opened_directory
+            except ImportError:
+                from windows_draft_storage import opened_directory
+            with opened_directory(path, create=create) as native:
+                yield native
+        except RecognitionDraftError:
+            raise
+        except (OSError, ValueError, ImportError) as error:
+            raise RecognitionDraftError('The secure Windows recognition-draft directory is unavailable, unreadable, or linked. Nothing was replaced.') from error
+        return
     descriptor = None
     try:
         if os.open not in os.supports_dir_fd or not hasattr(os, 'O_DIRECTORY') or not hasattr(os, 'O_NOFOLLOW'):
@@ -157,21 +170,31 @@ def _directory(path: Path, *, create=False):
             os.close(descriptor)
 
 
-def _stable_directory(path: Path, descriptor: int):
+def _stable_directory(path: Path, descriptor):
+    if not isinstance(descriptor, int):
+        descriptor.stable()
+        return
     current = path.stat(follow_symlinks=False)
     opened = os.fstat(descriptor)
     if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
         raise RecognitionDraftError('The recognition-draft directory changed. Keep your text and reopen the latest draft.')
 
 
-def _entry(descriptor: int, name: str):
+def _entry(descriptor, name: str):
+    if not isinstance(descriptor, int):
+        return descriptor.entry(name)
     try:
         return os.stat(name, dir_fd=descriptor, follow_symlinks=False)
     except FileNotFoundError:
         return None
 
 
-def _read(descriptor: int, name: str, *, maximum=MAX_DOCUMENT_BYTES) -> bytes:
+def _read(descriptor, name: str, *, maximum=MAX_DOCUMENT_BYTES) -> bytes:
+    if not isinstance(descriptor, int):
+        try:
+            return descriptor.read(name, maximum)
+        except (OSError, ValueError) as error:
+            raise RecognitionDraftError('The recognition draft is missing, unreadable or changed. Nothing was saved.') from error
     fd = None
     try:
         before = _entry(descriptor, name)
@@ -244,7 +267,16 @@ def draft_path(cache, fingerprint) -> Path:
 
 
 @contextmanager
-def _lock(descriptor: int, name: str):
+def _lock(descriptor, name: str):
+    if not isinstance(descriptor, int):
+        # Translate lock acquisition faults only, not failures in the body.
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(descriptor.lock('.' + name + '.lock'))
+            except (OSError, ValueError) as error:
+                raise RecognitionDraftError('The private recognition-draft lock is unavailable or another save is in progress. Nothing was saved.') from error
+            yield
+        return
     fd = None
     try:
         import fcntl
@@ -280,8 +312,13 @@ def _payload(data: dict) -> bytes:
     return raw
 
 
-def _write(descriptor: int, path: Path, raw: bytes, *, original: bytes | None):
+def _write(descriptor, path: Path, raw: bytes, *, original: bytes | None):
     temporary = '.draft-' + uuid.uuid4().hex + '.tmp'
+    if not isinstance(descriptor, int):
+        try:
+            return descriptor.publish(path.name, temporary, raw, original=original, maximum=MAX_DOCUMENT_BYTES)
+        except (OSError, ValueError) as error:
+            raise RecognitionDraftError('The recognition draft could not be saved or changed while saving. Keep your edit buffer and reopen the latest revision.') from error
     try:
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=descriptor)

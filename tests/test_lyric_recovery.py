@@ -246,7 +246,20 @@ def test_loader_and_dialog_write_no_files_or_parent_editor_state(qt_app, tmp_pat
         assert not flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
         return original_open(name, flags, *args, **kwargs)
 
-    monkeypatch.setattr(recovery.os, 'open', read_only_open)
+    if os.name == 'nt':
+        from gnb_player import windows_draft_storage as windows
+        native = windows._open_child
+        def read_only_native(*args, **kwargs):
+            assert kwargs.get('mode', windows._OPEN) == windows._OPEN
+            assert not kwargs.get('access', 0) & (windows._WRITE_DATA | windows._DELETE)
+            return native(*args, **kwargs)
+        monkeypatch.setattr(windows, '_open_child', read_only_native)
+    else:
+        monkeypatch.setattr(recovery.os, 'open', read_only_open)
+        if original_open in os.supports_dir_fd:
+            # Preserve capability discovery for the wrapper; otherwise this
+            # would not exercise the actual no-follow read path.
+            monkeypatch.setattr(recovery.os, 'supports_dir_fd', os.supports_dir_fd | {read_only_open})
     candidate = load(path)
     dialog = recovery.RecoveryDialog(candidate, parent)
     try:

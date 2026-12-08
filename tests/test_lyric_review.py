@@ -96,13 +96,15 @@ class LyricReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             approve_document(self.document, "b" * 64)
 
-    def test_changed_line_loses_only_its_word_timing_and_retains_qc(self):
+    def test_text_only_change_keeps_unchanged_word_timing_and_qc(self):
         rows = self.rows()
         rows[0] = (1, 3, "Corrected words")
         edited = edit_document(self.document, rows)
-        self.assertEqual(edited.segments[0].words, [])
+        self.assertEqual(edited.segments[0].words, self.document.segments[0].words[1:])
         self.assertEqual((edited.segments[0].start, edited.segments[0].end), (1, 3))
-        self.assertEqual(edited.segments[0].metadata, self.document.segments[0].metadata)
+        self.assertEqual(edited.segments[0].metadata['model_line'], 12)
+        self.assertIsNone(edited.active_word(1.5))
+        self.assertEqual(edited.active_word(2.5).text, 'words')
         self.assertEqual(edited.segments[1], self.document.segments[1])
         self.assertEqual(edited.human_review["alignment_needed"], [0])
         self.assertEqual(edited.human_review["status"], "draft")

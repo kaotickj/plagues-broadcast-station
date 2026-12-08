@@ -36,6 +36,70 @@ def initial(files, text='Machine\n原始 words'):
     return result
 
 
+def _assert_protected_windows_dacl(path):
+    """Check native ACL bits and compare actual SIDs regardless of SDDL aliases."""
+    import csv
+    import ctypes as c
+    import subprocess
+    from ctypes import wintypes as w
+
+    class AclSize(c.Structure):
+        _fields_ = [("count", w.DWORD), ("used", w.DWORD), ("free", w.DWORD)]
+
+    class AllowAce(c.Structure):
+        _fields_ = [("kind", c.c_ubyte), ("flags", c.c_ubyte),
+                    ("size", w.WORD), ("mask", w.DWORD), ("sid_start", w.DWORD)]
+
+    api = c.WinDLL('advapi32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+
+    def bind(dll, name, result, *args):
+        function = getattr(dll, name)
+        function.argtypes, function.restype = list(args), result
+        return function
+
+    ptr = c.c_void_p
+    get = bind(api, 'GetNamedSecurityInfoW', w.DWORD,
+               w.LPCWSTR, w.DWORD, w.DWORD, ptr, ptr, c.POINTER(ptr), ptr, c.POINTER(ptr))
+    control = bind(api, 'GetSecurityDescriptorControl', w.BOOL, ptr, c.POINTER(w.WORD), c.POINTER(w.DWORD))
+    acl_info = bind(api, 'GetAclInformation', w.BOOL, ptr, ptr, w.DWORD, w.DWORD)
+    get_ace = bind(api, 'GetAce', w.BOOL, ptr, w.DWORD, c.POINTER(ptr))
+    sid_to_string = bind(api, 'ConvertSidToStringSidW', w.BOOL, ptr, c.POINTER(w.LPWSTR))
+    free = bind(kernel, 'LocalFree', ptr, ptr)
+
+    identity = subprocess.check_output(
+        ['whoami.exe', '/user', '/fo', 'csv', '/nh'], encoding='utf-8', errors='replace', timeout=5,
+    )
+    user_sid = next(csv.reader(identity.splitlines()))[-1]
+    descriptor, acl = ptr(), ptr()
+    try:
+        assert get(str(path), 1, 4, None, None, c.byref(acl), None, c.byref(descriptor)) == 0
+        flags, revision = w.WORD(), w.DWORD()
+        assert control(descriptor, c.byref(flags), c.byref(revision))
+        assert flags.value & 0x1000  # SE_DACL_PROTECTED
+        assert acl.value
+        size = AclSize()
+        assert acl_info(acl, c.byref(size), c.sizeof(size), 2)  # AclSizeInformation
+        assert size.count == 2
+        actual = set()
+        for index in range(size.count):
+            address = ptr()
+            assert get_ace(acl, index, c.byref(address))
+            ace = AllowAce.from_address(address.value)
+            assert ace.kind == 0 and ace.flags == 0 and ace.mask == 0x1f01ff
+            sid = w.LPWSTR()
+            try:
+                assert sid_to_string(address.value + AllowAce.sid_start.offset, c.byref(sid))
+                actual.add(sid.value)
+            finally:
+                if sid:
+                    free(c.cast(sid, ptr))
+        assert actual == {user_sid, 'S-1-5-18'}
+    finally:
+        if descriptor:
+            free(descriptor)
+
+
 def test_failed_text_is_untimed_and_canonical_file_is_untouched(files):
     cache, failure, canonical, evidence = files
     before = canonical.read_bytes()
@@ -51,7 +115,10 @@ def test_failed_text_is_untimed_and_canonical_file_is_untouched(files):
         'file_name':failure.name,'sha256':hashlib.sha256(raw_failure).hexdigest()}
     assert canonical.read_bytes() == before
     assert failure.read_bytes() == raw_failure
-    assert result.path.stat().st_mode & 0o777 == 0o600
+    if os.name == 'nt':
+        _assert_protected_windows_dacl(result.path)
+    else:
+        assert result.path.stat().st_mode & 0o777 == 0o600
     detached = result.payload
     detached['text'] = 'External mutation'
     assert result.payload['text'] == text
@@ -99,11 +166,19 @@ def test_initial_creation_preserves_even_an_unreadable_schema(files):
 
 def test_create_only_commit_does_not_overwrite_a_noncooperating_race(files, monkeypatch):
     path = drafts.draft_path(files[0], SHA)
-    real_link = os.link
-    def race(*args, **kwargs):
-        path.write_bytes(b'New external human file')
-        return real_link(*args, **kwargs)
-    monkeypatch.setattr(drafts.os, 'link', race)
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        rename = Directory._rename
+        def race(self, handle, name, replace):
+            path.write_bytes(b'New external human file')
+            return rename(self, handle, name, replace)
+        monkeypatch.setattr(Directory, '_rename', race)
+    else:
+        real_link = os.link
+        def race(*args, **kwargs):
+            path.write_bytes(b'New external human file')
+            return real_link(*args, **kwargs)
+        monkeypatch.setattr(drafts.os, 'link', race)
     assert drafts.create_initial_draft(files[0], SHA, 'Machine text', files[1]) is None
     assert path.read_bytes() == b'New external human file'
     assert not list(path.parent.glob('.draft-*.tmp'))
@@ -144,7 +219,11 @@ def test_failed_atomic_replace_keeps_original_bytes_and_buffer(files, monkeypatc
     buffer = 'Retain this correction\n✓'
     def unavailable(*args, **kwargs):
         raise OSError('Disposable simulated full disk')
-    monkeypatch.setattr(drafts.os, 'replace', unavailable)
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        monkeypatch.setattr(Directory, '_rename', unavailable)
+    else:
+        monkeypatch.setattr(drafts.os, 'replace', unavailable)
     with pytest.raises(drafts.RecognitionDraftError, match='could not be saved'):
         drafts.save_user_draft(opened.path, buffer, expected_revision=opened.revision,
                                expected_source_sha256=SHA)
@@ -244,7 +323,7 @@ def test_malformed_drafts_are_preserved(files, corrupt):
 def test_duplicate_fields_and_large_documents_are_refused(files):
     opened = initial(files)
     raw = opened.raw_payload.decode().replace('"text":', '"text":"duplicate", "text":')
-    opened.path.write_text(raw)
+    opened.path.write_text(raw,encoding="utf-8")
     with pytest.raises(drafts.RecognitionDraftError):
         drafts.load_draft(opened.path, expected_source_sha256=SHA)
     opened.path.write_bytes(b' ' * (drafts.MAX_DOCUMENT_BYTES + 1))
@@ -296,9 +375,12 @@ def test_invalid_recording_identifiers_cannot_create_files(files, fingerprint):
     assert not (files[0] / 'recognition-drafts').exists()
 
 
-def test_nonregular_fifo_target_is_rejected_without_reading(files):
+def test_nonregular_target_is_rejected_without_reading(files):
     path = drafts.draft_path(files[0], SHA);path.parent.mkdir()
-    os.mkfifo(path)
+    if hasattr(os, 'mkfifo'):
+        os.mkfifo(path)
+    else:
+        path.mkdir()
     with pytest.raises(drafts.RecognitionDraftError):
         drafts.load_draft(path, expected_source_sha256=SHA)
     with pytest.raises(drafts.RecognitionDraftError):
@@ -306,15 +388,25 @@ def test_nonregular_fifo_target_is_rejected_without_reading(files):
 
 
 def test_platform_without_secure_directory_capabilities_fails_closed(files, monkeypatch):
-    monkeypatch.setattr(drafts.os, 'supports_dir_fd', set())
-    with pytest.raises(drafts.RecognitionDraftError, match='unavailable on this platform'):
+    if os.name == 'nt':
+        from gnb_player import windows_draft_storage as windows
+        def unavailable():
+            raise OSError('native handle inspection unavailable')
+        monkeypatch.setattr(windows, '_api', unavailable)
+    else:
+        monkeypatch.setattr(drafts.os, 'supports_dir_fd', set())
+    with pytest.raises(drafts.RecognitionDraftError, match='unavailable'):
         drafts.create_initial_draft(files[0], SHA, 'New words', files[1])
     assert not drafts.draft_path(files[0], SHA).exists()
 
 
 def test_late_external_edit_is_detected_before_atomic_replace(files, monkeypatch):
     opened = initial(files)
-    original_read = drafts._read
+    if os.name == 'nt':
+        from gnb_player.windows_draft_storage import Directory
+        read = Directory.read
+    else:
+        read = drafts._read
     count = 0
     external = opened.payload
     external['text'] = 'External newer saved text'
@@ -324,8 +416,11 @@ def test_late_external_edit_is_detected_before_atomic_replace(files, monkeypatch
         count += 1
         if count == 2:
             opened.path.write_bytes(raw_external)
-        return original_read(*args, **kwargs)
-    monkeypatch.setattr(drafts, '_read', changed_before_commit)
+        return read(*args, **kwargs)
+    if os.name == 'nt':
+        monkeypatch.setattr(Directory, 'read', changed_before_commit)
+    else:
+        monkeypatch.setattr(drafts, '_read', changed_before_commit)
     with pytest.raises(drafts.RecognitionDraftError, match='changed while saving'):
         drafts.save_user_draft(opened.path, 'Stale editor text', expected_revision=opened.revision,
                                expected_source_sha256=SHA)

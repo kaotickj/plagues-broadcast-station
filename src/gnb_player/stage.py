@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import math
 import random
+import sys
 import time
 from typing import Any
 
@@ -497,8 +498,42 @@ class BroadcastStage(QWidget):
         slot = int(self.position / INSTRUMENTAL_NOTE_SECONDS)
         return self._note_patterns[slot % len(self._note_patterns)]
 
+    @staticmethod
+    def _draw_vector_instrumental_notes(p: QPainter, pattern: str) -> None:
+        """Use deterministic gold notes when the Qt platform cannot paint emoji reliably."""
+        notes = pattern.split()
+        pen = QPen(QColor("#e4c385"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        p.save()
+        p.setPen(pen)
+        p.setBrush(QColor("#e4c385"))
+        for index, note in enumerate(notes):
+            x = 640 + 98 * (index - (len(notes) - 1) / 2)
+            y = 365
+            p.drawEllipse(QRectF(x - 22, y - 1, 18, 12))
+            shape = QPainterPath()
+            shape.moveTo(x - 6, y + 5)
+            shape.lineTo(x - 6, y - 47)
+            if note == "🎶":
+                p.drawEllipse(QRectF(x + 6, y - 9, 18, 12))
+                shape.lineTo(x + 22, y - 53)
+                shape.lineTo(x + 22, y - 3)
+                shape.moveTo(x - 6, y - 36)
+                shape.lineTo(x + 22, y - 42)
+            else:
+                shape.cubicTo(x + 2, y - 39, x + 20, y - 35, x + 14, y - 21)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(shape)
+            p.setBrush(QColor("#e4c385"))
+        p.restore()
+
     def _draw_instrumental_notes(self, p: QPainter) -> None:
         self._draw_lyrics_panel(p)
+        pattern = self._instrumental_pattern()
+        # Qt on Windows can report a valid color emoji glyph even when the
+        # offscreen renderer paints identical tofu boxes for different notes.
+        if sys.platform == "win32":
+            self._draw_vector_instrumental_notes(p, pattern)
+            return
         if self._note_font is None:
             # Prefer a platform emoji font, but avoid missing-glyph boxes on
             # minimal systems. No fonts are downloaded or bundled here.
@@ -508,7 +543,6 @@ class BroadcastStage(QWidget):
             metrics = QFontMetricsF(font)
             self._note_emoji_supported = all(metrics.inFontUcs4(ord(note)) for note in "🎵🎶")
             self._note_font = font if self._note_emoji_supported else _font(64)
-        pattern = self._instrumental_pattern()
         if not self._note_emoji_supported:
             pattern = pattern.translate(_NOTE_FALLBACK)
         p.setFont(self._note_font)

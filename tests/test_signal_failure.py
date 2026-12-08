@@ -1,4 +1,5 @@
 """Deterministic audio fixtures and failed-worker preservation; no model loading."""
+import os
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -123,9 +124,10 @@ def test_worker_failure_keeps_saved_or_newer_manual_lyrics_and_raw_evidence(tmp_
     files=list((tmp_path/'cache/failures').glob('*.json'))
     assert len(files)==int(diagnostics_writable)
     if files:
-        data=json.loads(files[0].read_text()); assert data['recognition_evidence']==raw
+        data=json.loads(files[0].read_text(encoding='utf-8')); assert data['recognition_evidence']==raw
         assert data['status']=='failed' and data['source_sha256']==fingerprint
-        assert files[0].stat().st_mode & 0o777 == 0o600
+        if os.name == 'posix':
+            assert files[0].stat().st_mode & 0o777 == 0o600
 
 
 def test_alignment_confidence_and_independent_no_speech_are_reviewed_without_deleting_text():

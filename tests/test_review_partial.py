@@ -229,3 +229,46 @@ def test_saved_owner_failure_exact_native_support_and_legacy_recovery():
     assert partial_tokens(fresh) == partial_tokens(recovered)
     assert partial_issues(fresh) == native['unplaced'] == partial_issues(recovered)
     assert fresh['text'] == 'He orders something amber and'
+
+
+@pytest.mark.parametrize('before,after,supported', [
+    ('left good right', 'left new good right', [0, None, 1, 2]),
+    ('left bad right', 'left new right', [0, None, 2]),
+    ('left same same right', 'left same right', [0, None, 3]),
+    ('left same right', 'left same same right', [0, None, None, 2]),
+    ('left one two right', 'left two one right', [0, None, None, 3]),
+])
+def test_text_correction_preserves_only_certain_timed_occurrences(before,after,supported):
+    from gnb_player.review_core import edit_phrase
+    from gnb_player.stage import lyric_token_words
+    from gnb_player.review_acceptance import acceptance_requirements
+    words = [Word(t, 2.*i, 2.*i+1) for i,t in enumerate(before.split(),1)]
+    start = document({'text':before,'start':1.,'end':10.,'words':[w.to_dict() for w in words]})
+    corrected = edit_phrase(start,0,after)
+    restored = LyricsDocument.from_dict(corrected.to_dict())
+    assert restored.to_dict() == corrected.to_dict()
+    cue = restored.segments[0]
+    assert [word for _,word in lyric_token_words(cue)] == [words[i] if i is not None else None for i in supported]
+    assert (cue.start,cue.end) == (1.,10.)
+    assert restored.active_cue(4.5) == cue
+    assert restored.active_word(2.5) == words[0]
+    assert [x['display_token_index'] for x in acceptance_requirements(restored)['partial_unhighlighted_words']] == [
+        i for i,word in enumerate(supported) if word is None]
+    assert start.segments[0].words == words
+
+
+def test_existing_native_sparse_edit_keeps_measured_words_and_never_forges_native_evidence():
+    from gnb_player.review_core import edit_phrase
+    from gnb_player.stage import lyric_token_words
+    old = document(preserve_native_support([raw_partial()])[0])
+    changed = edit_phrase(old,0,'He orders new something amber or')
+    row = LyricsDocument.from_dict(changed.to_dict()).segments[0]
+    assert [word for _,word in lyric_token_words(row)] == [
+        old.segments[0].words[0],old.segments[0].words[1],None,
+        old.segments[0].words[2],old.segments[0].words[3],None]
+    assert 'native_timing_issues' not in row.metadata
+    assert row.metadata['superseded_partial_mappings'][0]['native_timing_issues'] == partial_issues(old.segments[0])
+    invalid = changed.to_dict()
+    invalid['segments'][0]['partial_timing']['tokens'][1]['prior_index'] = 0
+    with pytest.raises(ValueError,match='prior token'):
+        LyricsDocument.from_dict(invalid)
