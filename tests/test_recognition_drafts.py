@@ -37,41 +37,65 @@ def initial(files, text='Machine\n原始 words'):
 
 
 def _assert_protected_windows_dacl(path):
-    """Assert the Windows permissions, not its POSIX-style compatibility bits."""
+    """Check native ACL bits and compare actual SIDs regardless of SDDL aliases."""
     import csv
-    import ctypes
-    import re
+    import ctypes as c
     import subprocess
     from ctypes import wintypes as w
-    api = ctypes.WinDLL('advapi32', use_last_error=True)
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    get = api.GetNamedSecurityInfoW
-    get.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-                    ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
-    get.restype = w.DWORD
-    convert = api.ConvertSecurityDescriptorToStringSecurityDescriptorW
-    convert.argtypes = [ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.POINTER(w.LPWSTR), ctypes.c_void_p]
-    convert.restype = w.BOOL
-    free = kernel.LocalFree
-    free.argtypes = [ctypes.c_void_p]
-    free.restype = ctypes.c_void_p
-    descriptor = ctypes.c_void_p()
-    sddl = w.LPWSTR()
+
+    class AclSize(c.Structure):
+        _fields_ = [("count", w.DWORD), ("used", w.DWORD), ("free", w.DWORD)]
+
+    class AllowAce(c.Structure):
+        _fields_ = [("kind", c.c_ubyte), ("flags", c.c_ubyte),
+                    ("size", w.WORD), ("mask", w.DWORD), ("sid_start", w.DWORD)]
+
+    api = c.WinDLL('advapi32', use_last_error=True)
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+
+    def bind(dll, name, result, *args):
+        function = getattr(dll, name)
+        function.argtypes, function.restype = list(args), result
+        return function
+
+    ptr = c.c_void_p
+    get = bind(api, 'GetNamedSecurityInfoW', w.DWORD,
+               w.LPCWSTR, w.DWORD, w.DWORD, ptr, ptr, c.POINTER(ptr), ptr, c.POINTER(ptr))
+    control = bind(api, 'GetSecurityDescriptorControl', w.BOOL, ptr, c.POINTER(w.WORD), c.POINTER(w.DWORD))
+    acl_info = bind(api, 'GetAclInformation', w.BOOL, ptr, ptr, w.DWORD, w.DWORD)
+    get_ace = bind(api, 'GetAce', w.BOOL, ptr, w.DWORD, c.POINTER(ptr))
+    sid_to_string = bind(api, 'ConvertSidToStringSidW', w.BOOL, ptr, c.POINTER(w.LPWSTR))
+    free = bind(kernel, 'LocalFree', ptr, ptr)
+
+    identity = subprocess.check_output(
+        ['whoami.exe', '/user', '/fo', 'csv', '/nh'], encoding='utf-8', errors='replace', timeout=5,
+    )
+    user_sid = next(csv.reader(identity.splitlines()))[-1]
+    descriptor, acl = ptr(), ptr()
     try:
-        assert get(str(path), 1, 4, None, None, None, None, ctypes.byref(descriptor)) == 0
-        assert convert(descriptor, 1, 4, ctypes.byref(sddl), None)
-        # Exactly two non-inherited allow ACEs: SYSTEM and one actual user SID.
-        assert re.fullmatch(r'D:P(?:AI)?(?:[(]A;;(?:FA|0x1f01ff);;;(?:S-1-[0-9-]+|SY)[)]){2}',
-                            sddl.value, re.IGNORECASE)
-        identity = subprocess.check_output(
-            ['whoami.exe', '/user', '/fo', 'csv', '/nh'],
-            encoding='utf-8', errors='replace', timeout=5,
-        )
-        user_sid = next(csv.reader(identity.splitlines()))[-1]
-        assert sddl.value.count(';;;SY)') == 1 and f';;;{user_sid})' in sddl.value
+        assert get(str(path), 1, 4, None, None, c.byref(acl), None, c.byref(descriptor)) == 0
+        flags, revision = w.WORD(), w.DWORD()
+        assert control(descriptor, c.byref(flags), c.byref(revision))
+        assert flags.value & 0x1000  # SE_DACL_PROTECTED
+        assert acl.value
+        size = AclSize()
+        assert acl_info(acl, c.byref(size), c.sizeof(size), 2)  # AclSizeInformation
+        assert size.count == 2
+        actual = set()
+        for index in range(size.count):
+            address = ptr()
+            assert get_ace(acl, index, c.byref(address))
+            ace = AllowAce.from_address(address.value)
+            assert ace.kind == 0 and ace.flags == 0 and ace.mask == 0x1f01ff
+            sid = w.LPWSTR()
+            try:
+                assert sid_to_string(address.value + AllowAce.sid_start.offset, c.byref(sid))
+                actual.add(sid.value)
+            finally:
+                if sid:
+                    free(c.cast(sid, ptr))
+        assert actual == {user_sid, 'S-1-5-18'}
     finally:
-        if sddl:
-            free(ctypes.cast(sddl, ctypes.c_void_p))
         if descriptor:
             free(descriptor)
 
